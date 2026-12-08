@@ -93,18 +93,20 @@ run_test_point() {
     name=$2
     echo ""
     echo "===== test point: $dir/$name ====="
+    start_ts=$("$BB" date +%s 2>/dev/null)
     # The bundled busybox has no `timeout` applet, so bound the test point with a
     # watchdog instead: a hung test must not consume the whole grading budget.
     ( cd "$dir" && sh "$name" ) &
     test_pid=$!
     (
-        sleep "$PER_TEST_TIMEOUT"
+        "$BB" sleep "$PER_TEST_TIMEOUT"
         kill -9 "$test_pid" 2>/dev/null
     ) &
     watchdog_pid=$!
     wait "$test_pid"
     kill -9 "$watchdog_pid" 2>/dev/null
-    echo "===== test point finished: $name ====="
+    end_ts=$("$BB" date +%s 2>/dev/null)
+    echo "===== test point finished: $name ($((end_ts - start_ts))s) ====="
 }
 
 run_tests() {
