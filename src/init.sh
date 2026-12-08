@@ -93,7 +93,17 @@ run_test_point() {
     name=$2
     echo ""
     echo "===== test point: $dir/$name ====="
-    ( cd "$dir" && $TIMEOUT_CMD sh "$name" )
+    # The bundled busybox has no `timeout` applet, so bound the test point with a
+    # watchdog instead: a hung test must not consume the whole grading budget.
+    ( cd "$dir" && sh "$name" ) &
+    test_pid=$!
+    (
+        sleep "$PER_TEST_TIMEOUT"
+        kill -9 "$test_pid" 2>/dev/null
+    ) &
+    watchdog_pid=$!
+    wait "$test_pid"
+    kill -9 "$watchdog_pid" 2>/dev/null
     echo "===== test point finished: $name ====="
 }
 
@@ -101,13 +111,7 @@ run_tests() {
     ensure_shell
     find_busybox
 
-    # A single broken test point must not eat the whole grading budget.
-    TIMEOUT_CMD=""
-    if [ -n "$BB" ] && "$BB" timeout 1 true >/dev/null 2>&1; then
-        TIMEOUT_CMD="$BB timeout $PER_TEST_TIMEOUT"
-    fi
-
-    echo "Executing test points with busybox: ${BB:-<none>} (timeout: ${TIMEOUT_CMD:-none})"
+    echo "Executing test points with busybox: ${BB:-<none>} (per test point limit: ${PER_TEST_TIMEOUT}s)"
 
     # Test points write into the image they live on, so link their libraries
     # after the shell is in place but before anything runs.
