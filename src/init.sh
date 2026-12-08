@@ -31,6 +31,9 @@ echo
 # on the extra disks mounted by the kernel at /mnt/disk<N>.
 TEST_DIRS=""
 
+# Seconds allowed for a single test point before it is skipped.
+PER_TEST_TIMEOUT=300
+
 collect_test_dirs() {
     for base in / /mnt/disk*; do
         for sub in "" musl glibc; do
@@ -79,25 +82,51 @@ ensure_shell() {
     [ -x /bin/sh ]
 }
 
+# Test points in execution order (the grader does not care about the order).
+TEST_ORDER="basic_testcode.sh busybox_testcode.sh lua_testcode.sh \
+libctest_testcode.sh libcbench_testcode.sh cyclictest_testcode.sh \
+lmbench_testcode.sh iozone_testcode.sh unixbench_testcode.sh \
+ltp_testcode.sh iperf_testcode.sh netperf_testcode.sh"
+
+run_test_point() {
+    dir=$1
+    name=$2
+    echo ""
+    echo "===== test point: $dir/$name ====="
+    ( cd "$dir" && $TIMEOUT_CMD sh "$name" )
+    echo "===== test point finished: $name ====="
+}
+
 run_tests() {
     ensure_shell
     find_busybox
 
+    # A single broken test point must not eat the whole grading budget.
+    TIMEOUT_CMD=""
+    if [ -n "$BB" ] && "$BB" timeout 1 true >/dev/null 2>&1; then
+        TIMEOUT_CMD="$BB timeout $PER_TEST_TIMEOUT"
+    fi
 
-    echo "Executing test points with busybox: ${BB:-<none>}"
+    echo "Executing test points with busybox: ${BB:-<none>} (timeout: ${TIMEOUT_CMD:-none})"
 
     # Test points write into the image they live on, so link their libraries
     # after the shell is in place but before anything runs.
     prepare_libs
 
     for dir in $TEST_DIRS; do
+        # Cheap and deterministic groups first: benchmarks and suites that need a
+        # network peer or a lot of time come last, so a limited grading budget is
+        # spent where the most points are.
+        for name in $TEST_ORDER; do
+            [ -f "$dir/$name" ] && run_test_point "$dir" "$name"
+        done
         for script in "$dir"/*_testcode.sh; do
             [ -f "$script" ] || continue
             name=${script##*/}
-            echo ""
-            echo "===== test point: $dir/$name ====="
-            ( cd "$dir" && sh "$name" )
-            echo "===== test point finished: $name ====="
+            case " $TEST_ORDER " in
+                *" $name "*) continue ;;
+            esac
+            run_test_point "$dir" "$name"
         done
     done
 

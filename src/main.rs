@@ -1,6 +1,6 @@
 #![no_std]
 #![no_main]
-#![doc = include_str!("../README.md")]
+//! Starry OS: a Linux-compatible monolithic kernel built on ArceOS.
 
 extern crate alloc;
 
