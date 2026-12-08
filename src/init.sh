@@ -2,14 +2,121 @@
 
 export HOME=/root
 
+# A competition test image may contain nothing but a statically linked busybox,
+# so every helper below is invoked through $BB instead of relying on $PATH.
+BB=""
+
+find_busybox() {
+    [ -n "$BB" ] && return 0
+    for cand in /bin/busybox /musl/busybox /glibc/busybox /sbin/busybox; do
+        if [ -x "$cand" ]; then
+            BB="$cand"
+            return 0
+        fi
+    done
+    return 1
+}
+
 echo -e "Welcome to \e[96m\e[1mStarry OS\e[0m!"
-env
 echo
 
-echo -e "Use \e[1m\e[3mapk\e[0m to install packages."
-echo
+# ---------------------------------------------------------------- test points
+#
+# The competition attaches an EXT4 image whose test points are shell scripts
+# named `xxxxx_testcode.sh`, either at the root of that image or below `musl/`
+# and `glibc/`. When such an image is found, every test point is run serially and
+# the machine is switched off afterwards, which is what the grader expects.
 
-# Do your initialization here!
+# Directories that contain `*_testcode.sh`, searched on the root filesystem and
+# on the extra disks mounted by the kernel at /mnt/disk<N>.
+TEST_DIRS=""
 
-cd ~
-sh --login
+collect_test_dirs() {
+    for base in / /mnt/disk*; do
+        for sub in "" musl glibc; do
+            dir="$base/$sub"
+            [ -d "$dir" ] || continue
+            for f in "$dir"/*_testcode.sh; do
+                if [ -f "$f" ]; then
+                    TEST_DIRS="$TEST_DIRS $dir"
+                    break
+                fi
+            done
+        done
+    done
+}
+
+# The interpreter path baked into the test binaries is
+# `/lib/ld-linux-riscv64-lp64d.so.1` (glibc) or `/lib/ld-musl-riscv64.so.1`
+# (musl). Make whatever the test image ships available in /lib.
+prepare_libs() {
+    find_busybox || return 0
+    [ -d /lib ] || "$BB" mkdir /lib 2>/dev/null
+    for dir in $TEST_DIRS; do
+        for lib in "$dir"/lib/*; do
+            [ -f "$lib" ] || continue
+            name=${lib##*/}
+            [ -e "/lib/$name" ] && continue
+            "$BB" ln -s "$lib" "/lib/$name" 2>/dev/null
+            [ -e "/lib/$name" ] || "$BB" cp "$lib" "/lib/$name" 2>/dev/null
+        done
+    done
+}
+
+# `run-all.sh` is executed directly and its `#!/bin/sh` shebang must resolve, and
+# the scripts borrow a couple of helpers from the shell. Provide /bin/sh from the
+# busybox found on the test image when the root filesystem has no real one.
+ensure_shell() {
+    [ -x /bin/sh ] && return 0
+    find_busybox || return 1
+    # busybox `mkdir -p` tries to create "/" once the components are stripped and
+    # treats the resulting EINVAL as fatal, so create each level explicitly.
+    [ -d /bin ] || "$BB" mkdir /bin 2>/dev/null
+    if [ ! -x /bin/sh ]; then
+        "$BB" cp "$BB" /bin/sh 2>/dev/null || "$BB" ln -s "$BB" /bin/sh 2>/dev/null
+        "$BB" chmod 755 /bin/sh 2>/dev/null
+    fi
+    [ -x /bin/sh ]
+}
+
+run_tests() {
+    ensure_shell
+    find_busybox
+
+
+    echo "Executing test points with busybox: ${BB:-<none>}"
+
+    # Test points write into the image they live on, so link their libraries
+    # after the shell is in place but before anything runs.
+    prepare_libs
+
+    for dir in $TEST_DIRS; do
+        for script in "$dir"/*_testcode.sh; do
+            [ -f "$script" ] || continue
+            name=${script##*/}
+            echo ""
+            echo "===== test point: $dir/$name ====="
+            ( cd "$dir" && sh "$name" )
+            echo "===== test point finished: $name ====="
+        done
+    done
+
+    echo ""
+    echo "===== all test points finished, powering off ====="
+    [ -n "$BB" ] && "$BB" sync 2>/dev/null
+    [ -n "$BB" ] && "$BB" poweroff -f 2>/dev/null
+    halt -f 2>/dev/null || reboot -f 2>/dev/null || true
+}
+
+collect_test_dirs
+
+if [ -n "$TEST_DIRS" ]; then
+    echo "Found test image in:$TEST_DIRS"
+    run_tests
+else
+    # Do your initialization here!
+    echo -e "Use \e[1m\e[3mapk\e[0m to install packages."
+    echo
+    cd ~ 2>/dev/null
+    sh --login
+fi

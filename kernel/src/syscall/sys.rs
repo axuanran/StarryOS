@@ -12,6 +12,15 @@ use starry_vm::{VmMutPtr, vm_write_slice};
 
 use crate::task::processes;
 
+/// `reboot(2)` / `poweroff`: shut the machine down.
+///
+/// The competition harness expects the OS to switch the machine off once every
+/// test point has been executed.
+pub fn sys_reboot() -> AxResult<isize> {
+    info!("System is powering off");
+    axhal::power::system_off();
+}
+
 pub fn sys_getuid() -> AxResult<isize> {
     Ok(0)
 }

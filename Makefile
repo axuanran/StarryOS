@@ -12,16 +12,24 @@ export MEM := 1G
 export ICOUNT := n
 
 # Generated Options
+# The competition QEMU command line attaches virtio devices on the MMIO bus, so
+# that is the default here. Use `make BUS=pci` for the PCI transport.
+export BUS ?= mmio
+
 export A := $(PWD)
 export NO_AXSTD := y
 export AX_LIB := axfeat
 export APP_FEATURES := qemu
 
+ifeq ($(BUS),mmio)
+export APP_FEATURES := qemu-mmio
+endif
+
 ifeq ($(MEMTRACK), y)
 	APP_FEATURES += starry-api/memtrack
 endif
 
-default: build
+default: all
 
 ROOTFS_URL = https://github.com/Starry-OS/rootfs/releases/download/20260214
 ROOTFS_IMG = rootfs-$(ARCH).img
@@ -43,6 +51,17 @@ defconfig justrun clean:
 
 build run debug disasm: defconfig
 	@$(MAKE) -C make $@
+
+# `make all` is the entry point used by the competition judge: it must produce
+# an ELF kernel named `kernel-rv` (riscv64) / `kernel-la` (loongarch64).
+ifeq ($(ARCH),riscv64)
+all: build
+	@python3 scripts/mk-kernel-elf.py \
+		$(A)/workspace_$(ARCH)-qemu-virt.elf kernel-rv
+	@echo "  kernel-rv is ready"
+else
+all: build
+endif
 
 ci-test:
 	./scripts/ci-test.py $(ARCH)

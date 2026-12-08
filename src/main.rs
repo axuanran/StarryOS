@@ -4,20 +4,15 @@
 
 extern crate alloc;
 
-use alloc::{borrow::ToOwned, vec::Vec};
-
-pub const CMDLINE: &[&str] = &["/bin/sh", "-c", include_str!("init.sh")];
+/// Startup script run by the init process.
+///
+/// It is embedded into the kernel so that the OS can boot with nothing but the
+/// competition test image attached (see `src/init.sh`).
+pub const INIT_SCRIPT: &str = include_str!("init.sh");
 
 #[unsafe(no_mangle)]
 fn main() {
-    let args = CMDLINE
-        .iter()
-        .copied()
-        .map(str::to_owned)
-        .collect::<Vec<_>>();
-    let envs = [];
-
-    starry_kernel::entry::init(&args, &envs);
+    starry_kernel::entry::init(INIT_SCRIPT, &[]);
 }
 
 #[cfg(feature = "vf2")]

@@ -16,15 +16,41 @@ use crate::{
     task::{ProcessData, Thread, add_task_to_table, new_user_task, spawn_alarm_task},
 };
 
+/// Shells tried in order to run the init script. A competition test image may
+/// not provide `/bin/sh`, in which case a statically linked busybox from the
+/// image is used instead.
+/// Each entry is `(path, needs_sh_subcommand)`: a real shell is invoked as
+/// `<shell> -c <script>`, while a busybox binary needs `<busybox> sh -c <script>`.
+pub const INIT_SHELL_CANDIDATES: &[(&str, bool)] = &[
+    ("/bin/sh", false),
+    ("/bin/busybox", true),
+    ("/musl/busybox", true),
+    ("/glibc/busybox", true),
+];
+
 /// Initialize and run initproc.
-pub fn init(args: &[String], envs: &[String]) {
+pub fn init(script: &str, envs: &[String]) {
     pseudofs::mount_all().expect("Failed to mount pseudofs");
     spawn_alarm_task();
 
-    let loc = FS_CONTEXT
-        .lock()
-        .resolve(&args[0])
-        .expect("Failed to resolve executable path");
+    let (shell, needs_subcommand, loc) = INIT_SHELL_CANDIDATES
+        .iter()
+        .find_map(|(shell, needs_subcommand)| {
+            FS_CONTEXT
+                .lock()
+                .resolve(shell)
+                .ok()
+                .map(|loc| (*shell, *needs_subcommand, loc))
+        })
+        .expect("Failed to resolve a shell for the init process");
+    info!("Running the init script with {shell}");
+
+    let mut args = alloc::vec![shell.to_string()];
+    if needs_subcommand {
+        args.push("sh".to_string());
+    }
+    args.push("-c".to_string());
+    args.push(script.to_string());
     let path = loc
         .absolute_path()
         .expect("Failed to get executable absolute path");
@@ -37,7 +63,7 @@ pub fn init(args: &[String], envs: &[String]) {
         })
         .expect("Failed to create user address space");
 
-    let (entry_vaddr, ustack_top) = load_user_app(&mut uspace, None, args, envs)
+    let (entry_vaddr, ustack_top) = load_user_app(&mut uspace, None, &args, envs)
         .unwrap_or_else(|e| panic!("Failed to load user app: {}", e));
 
     let uctx = UserContext::new(entry_vaddr.into(), ustack_top, 0);
@@ -53,7 +79,7 @@ pub fn init(args: &[String], envs: &[String]) {
     let proc = ProcessData::new(
         proc,
         path.to_string(),
-        Arc::new(args.to_vec()),
+        Arc::new(args.clone()),
         Arc::new(Mutex::new(uspace)),
         Arc::default(),
         None,

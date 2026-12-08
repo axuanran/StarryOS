@@ -63,6 +63,9 @@ qemu = [
     "axfeat/fs-ng-times",
     "starry-kernel/dev-log",
 ]
+# Same as `qemu`, but probes virtio devices on the MMIO transport instead of PCI.
+# Required by the competition QEMU command line (`-device virtio-blk-device`).
+qemu-mmio = ["qemu", "axfeat/bus-mmio"]
 smp = ["axfeat/smp", "axplat-riscv64-visionfive2?/smp"]
 
 vf2 = ["dep:axplat-riscv64-visionfive2", "axfeat/driver-sdmmc"]
@@ -84,3 +87,7 @@ optional = true
 [package.metadata.vendor-filter]
 platforms = ["riscv64gc-unknown-none-elf", "loongarch64-unknown-none-softfloat"]
 all-features = true
+
+# Let the kernel mount every attached block device (rootfs + optional test image).
+[patch.crates-io]
+axfs-ng = { path = "vendor/axfs-ng" }
