@@ -271,6 +271,12 @@ impl FsContext {
 
     /// Creates a new, empty directory at the provided path.
     pub fn create_dir(&self, path: impl AsRef<Path>, mode: NodePermission) -> VfsResult<Location> {
+        // POSIX requires `EEXIST` when the target already exists (busybox's
+        // `mkdir -p` relies on this for the "/" component). `resolve_nonexistent`
+        // reports `EINVAL` for such paths instead.
+        if self.resolve(path.as_ref()).is_ok() {
+            return Err(VfsError::AlreadyExists);
+        }
         let (dir, name) = self.resolve_nonexistent(path.as_ref())?;
         dir.create(name, NodeType::Directory, mode)
     }
