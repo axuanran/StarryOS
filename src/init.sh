@@ -206,6 +206,7 @@ run_ltp_group() {
         fi
         ran=$((ran + 1))
         if [ $((ran % 10)) -eq 0 ]; then
+            kill_stray_children
             heap=$("$BB" sed -n 's/.*RustHeap: \([0-9]*\).*/\1/p' /proc/meminfo2 2>/dev/null)
             if [ -n "$heap" ] && [ "$heap" -gt "$LTP_HEAP_LIMIT" ]; then
                 echo "LTP: kernel heap at ${heap} bytes, closing the group before it is exhausted"
@@ -223,6 +224,42 @@ run_ltp_group() {
     echo "#### OS COMP TEST GROUP END ltp-$suffix ####"
 }
 
+
+# Test cases that are killed (or that leave daemons behind) get their children
+# re-parented to init -- this shell. Nobody ever waits for them, so they keep
+# running (stealing CPU from the benchmark groups) and their Process objects are
+# never freed. Kill whatever is left under init and reap it between test points.
+# Kills everything that was re-parented to init and is no longer being used.
+# The ticker processes are children of this shell too, so they must be spared.
+kill_stray_children() {
+    find_busybox || return 0
+    for entry in /proc/*; do
+        pid=${entry##*/}
+        case "$pid" in ''|*[!0-9]*) continue ;; esac
+        case "$pid" in
+            2|"$global_ticker_pid"|"$ticker_pid"|"$bounded_pid") continue ;;
+        esac
+        line=$("$BB" cat "/proc/$pid/stat" 2>/dev/null)
+        [ -n "$line" ] || continue
+        fields=$("$BB" echo "$line" | "$BB" sed 's/^[0-9]* (.*) //' 2>/dev/null)
+        set -- $fields
+        # After stripping "pid (comm) " the remaining fields start with the
+        # state, so the parent pid is the second one.
+        [ "$2" = "2" ] && kill -9 "$pid" 2>/dev/null
+    done
+}
+
+# Full version used between test points: stops the budget ticker so that the
+# `wait` below cannot block on it, reaps the zombies and restarts the ticker.
+reap_orphans() {
+    find_busybox || return 0
+    [ -n "$global_ticker_pid" ] && kill -9 "$global_ticker_pid" 2>/dev/null
+    kill_stray_children
+    wait 2>/dev/null
+    ( while [ ! -f "$GLOBAL_TICK_STOP" ]; do "$BB" sleep 1; echo . >> "$GLOBAL_TICK_FILE"; done ) &
+    global_ticker_pid=$!
+}
+
 run_test_point() {
     dir=$1
     name=$2
@@ -234,11 +271,13 @@ run_test_point() {
     case "$name" in
         ltp_testcode.sh)
             run_ltp_group "$dir"
+            reap_orphans
             echo "===== test point finished: $name ====="
             return
             ;;
     esac
     ( cd "$dir" && sh "$name" )
+    reap_orphans
     echo "===== test point finished: $name ====="
 }
 
@@ -246,9 +285,23 @@ run_tests() {
     ensure_shell
     find_busybox
 
-    # Debug hook: /STARRY_ONLY restricts the run to the listed test points.
+    # Debug hooks:
+    #   /STARRY_ONLY restricts the run to the listed test point file names
+    #   /STARRY_DIRS restricts it to the listed ABI directories (musl,glibc)
     ONLY=""
+    DIRS=""
     [ -f /STARRY_ONLY ] && ONLY=$("$BB" cat /STARRY_ONLY 2>/dev/null)
+    [ -f /STARRY_DIRS ] && DIRS=$("$BB" cat /STARRY_DIRS 2>/dev/null)
+    if [ -n "$DIRS" ]; then
+        kept=""
+        for d in $TEST_DIRS; do
+            case "$d" in
+                *musl)  case ",$DIRS," in *,musl,*)  kept="$kept $d" ;; esac ;;
+                *glibc) case ",$DIRS," in *,glibc,*) kept="$kept $d" ;; esac ;;
+            esac
+        done
+        TEST_DIRS="$kept"
+    fi
 
     echo "Executing test points with busybox: ${BB:-<none>}"
 
