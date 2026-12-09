@@ -414,6 +414,39 @@ fn builder(fs: Arc<SimpleFs>) -> DirMaker {
                 SimpleFile::new_regular(fs.clone(), || Ok("32768\n")),
             );
 
+            // Standard /proc/sys/kernel files. Test suites (LTP's tainted check
+            // among others) read them and treat a missing file as an error.
+            kernel.add(
+                "tainted",
+                SimpleFile::new_regular(fs.clone(), || Ok("0\n")),
+            );
+            kernel.add(
+                "ostype",
+                SimpleFile::new_regular(fs.clone(), || Ok("Linux\n")),
+            );
+            kernel.add(
+                "osrelease",
+                SimpleFile::new_regular(fs.clone(), || Ok("10.0.0\n")),
+            );
+            kernel.add(
+                "hostname",
+                SimpleFile::new_regular(fs.clone(), || Ok("starry\n")),
+            );
+            kernel.add(
+                "version",
+                SimpleFile::new_regular(fs.clone(), || {
+                    Ok("#1 SMP Starry OS\n")
+                }),
+            );
+            kernel.add(
+                "panic",
+                SimpleFile::new_regular(fs.clone(), || Ok("0\n")),
+            );
+            kernel.add(
+                "panic_on_oops",
+                SimpleFile::new_regular(fs.clone(), || Ok("0\n")),
+            );
+
             SimpleDir::new_maker(fs.clone(), Arc::new(kernel))
         });
 

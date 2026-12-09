@@ -305,3 +305,19 @@ LTP 两组各跑满 600s 预算，合计 **180 个 TPASS**（Stage 3 时为 160�
 - **说明**：本次修正只改常量含义，不影响已验证的 LTP 覆盖（113 用例/组、182 TPASS）。
 
 ---
+
+## Stage 10 — 补齐 `/proc/sys/kernel` 标准节点
+
+- **tag**：`eval-stage-10`
+- **问题**：LTP 每个 ABI 组都有 4 个 TBROK 是
+  `Failed to open FILE '/proc/sys/kernel/tainted' for reading: ENOENT`。
+  StarryOS 的 procfs 里 `/proc/sys/kernel` 只有一个 `pid_max`。
+- **改动**（`kernel/src/pseudofs/proc.rs`）：在 `/proc/sys/kernel` 下补
+  `tainted`、`ostype`、`osrelease`、`hostname`、`version`、`panic`、`panic_on_oops`
+  （`tainted` 返回 `0`，即内核未被污染）。
+- **验证**：
+  - `ls /proc/sys/kernel` → `hostname ostype panic_on_oops tainted osrelease panic pid_max version`；
+  - 单跑 LTP：日志里 `tainted` 相关错误 **4 → 0**，同一 600 字节预算窗口内
+    用例 220 个、**TPASS 184**。
+
+---
