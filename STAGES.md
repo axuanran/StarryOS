@@ -397,3 +397,18 @@ LTP 两组各跑满 600s 预算，合计 **180 个 TPASS**（Stage 3 时为 160�
     且随后 `STILL_ALIVE`，机器不再关机。
 
 ---
+
+## Stage 14 — 内核堆用量守门（避免 OOM panic 打断整轮）
+
+- **tag**：`eval-stage-14`
+- **背景**：full8 在 `ltp-glibc` 阶段出现
+  `panicked at alloc/src/alloc.rs:553` / `TaskStack::alloc` —— 1 GiB 内存被耗尽后内核直接 panic 关机，
+  该轮剩下的 7 个组全部丢失。
+- **测量**（每 25 个用例采样 `/proc/meminfo2`）：内核 Rust 堆在 100 用例时约 70 MB、
+  175 用例时约 60 MB，**不是单调泄漏**（中间会回落，说明有回收），但峰值会随用例走高；
+  1 GiB 机器上仍有被撑爆的风险。
+- **改动**（`src/init.sh`）：LTP 每 10 个用例采样一次 `RustHeap`，超过
+  `LTP_HEAP_LIMIT=520000000`（约 500 MB）就主动打印说明并闭合该组，把机器留在可用状态，
+  后面的 lmbench/iozone/unixbench 还能继续跑。
+
+---

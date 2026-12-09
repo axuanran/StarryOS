@@ -45,6 +45,11 @@ PER_CASE_TIMEOUT=60
 # marker instead of being cut off by the grading time limit with no marker.
 LTP_CASE_LIMIT=400
 LTP_TICK_BUDGET=1500
+
+# The kernel panics (and the machine powers off) when the Rust heap is
+# exhausted, which loses every remaining test point. Stop the group early
+# instead: LTP leaks/keeps a few hundred KB per case, and the machine has 1 GiB.
+LTP_HEAP_LIMIT=520000000
 LTP_TICK_FILE=/tmp/ltp_ticks
 # One stop file per ABI directory: the previous group's ticker must not be
 # revived when the next group removes its own stop file.
@@ -200,6 +205,13 @@ run_ltp_group() {
             break
         fi
         ran=$((ran + 1))
+        if [ $((ran % 10)) -eq 0 ]; then
+            heap=$("$BB" sed -n 's/.*RustHeap: \([0-9]*\).*/\1/p' /proc/meminfo2 2>/dev/null)
+            if [ -n "$heap" ] && [ "$heap" -gt "$LTP_HEAP_LIMIT" ]; then
+                echo "LTP: kernel heap at ${heap} bytes, closing the group before it is exhausted"
+                break
+            fi
+        fi
         case_name=${case_file##*/}
         echo "RUN LTP CASE $case_name"
         run_bounded "$dir" "$case_file"
