@@ -325,3 +325,23 @@ LTP 两组各跑满 600s 预算，合计 **180 个 TPASS**（Stage 3 时为 160�
 > 前后的错误类型"为准（例如 TBROK 的具体原因），而不是跨轮的 TPASS 绝对值。
 
 ---
+
+## 最终全量验证（Stage 9 内核，完整跑完的一轮）
+
+- **24/24 组执行并带 END 标记，正常关机（exit 0），总耗时 2702s（约 45 分钟）**
+- `libctest-musl` **217/217 Pass!**、`libctest-glibc` 172 Pass!（其余 45 个为 libc 层差异）
+- `ltp-musl` 113 用例 / **93 TPASS**、`ltp-glibc` 113 用例 / **89 TPASS**（合计 **182 TPASS**）
+- `lmbench`/`iozone`/`unixbench`/`iperf`/`netperf` 全部产出结果并闭合
+- Stage 10 的 `/proc/sys/kernel` 节点在随后单跑 LTP 中验证：`tainted` 相关错误 4 → 0
+
+### 与最初评测基线的对比
+
+| 指标 | 最初 | 最终 |
+|---|---|---|
+| 跑批收尾 | 中途关机、8 组无 END | **24/24 组闭合、正常关机** |
+| libctest-musl | 107 Pass! / 110 段错误 | **217/217 全过、0 段错误** |
+| libctest-glibc | 172 Pass! | 172 Pass!（天花板） |
+| unixbench-musl | 27 段错误 | 正常基准值 |
+| LTP TPASS | 0（2 个用例后整机关机） | **182/轮** |
+| iperf / netperf | 无 END 标记 | 全部 success + END |
+| 已知未修 | — | `/proc/sys/kernel/tainted` 之外仍是 libc/环境层差异；LTP 全量 2822 用例受时间预算限制只覆盖约 110~220 个/组 |
