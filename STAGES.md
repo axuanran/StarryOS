@@ -412,3 +412,19 @@ LTP 两组各跑满 600s 预算，合计 **180 个 TPASS**（Stage 3 时为 160�
   后面的 lmbench/iozone/unixbench 还能继续跑。
 
 ---
+
+## 观察（Stage 14 之后的完整跑批）
+
+full9 跑批中 LTP 两组首次**完整跑完且没有 panic**：共 **548 个用例、622 个 TPASS**（此前那轮在
+`ltp-glibc` 中途 OOM 关机）。但随后 `lmbench-musl` 的测量值出现异常：
+
+```
+Pipe latency:     402307.3333 microseconds   （正常量级 ~146）
+Process fork+exit: 399810.0000 microseconds   （正常量级 ~1800）
+```
+
+慢了约 2500 倍 —— 说明 **LTP 结束后仍有大量残留进程在占用 CPU**。这些进程来自
+"被 kill 的 LTP 用例留下的子进程"：它们被重新挂到 init（我们的 shell）下，而 init 不会去
+`wait` 它们，于是既不会被回收（内存占用），也还在跑（拖慢后续基准组）。
+下一阶段要解决的就是这个"孤儿进程收割"问题。
+
