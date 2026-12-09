@@ -2,6 +2,11 @@
 
 export HOME=/root
 
+# Test code (LTP especially) raises SIGUSR1/SIGUSR2; a stray delivery to this
+# shell would end the init process and make the kernel power the machine off in
+# the middle of the run.
+trap '' USR1 USR2
+
 # A competition test image may contain nothing but a statically linked busybox,
 # so every helper below is invoked through $BB instead of relying on $PATH.
 BB=""
@@ -30,9 +35,6 @@ echo
 # Directories that contain `*_testcode.sh`, searched on the root filesystem and
 # on the extra disks mounted by the kernel at /mnt/disk<N>.
 TEST_DIRS=""
-
-# Seconds allowed for a single test point before it is skipped.
-PER_TEST_TIMEOUT=300
 
 collect_test_dirs() {
     for base in / /mnt/disk*; do
@@ -63,6 +65,13 @@ prepare_libs() {
             "$BB" ln -s "$lib" "/lib/$name" 2>/dev/null
             [ -e "/lib/$name" ] || "$BB" cp "$lib" "/lib/$name" 2>/dev/null
         done
+        # In musl, libc.so *is* the dynamic loader, and the interpreter path baked
+        # into the test binaries is /lib/ld-musl-<arch>.so.1 (not libc.so).
+        if [ -f "$dir/lib/libc.so" ]; then
+            for loader in ld-musl-riscv64.so.1 ld-musl-riscv64-lp64d.so.1; do
+                [ -e "/lib/$loader" ] || "$BB" ln -s "$dir/lib/libc.so" "/lib/$loader" 2>/dev/null
+            done
+        fi
     done
 }
 
@@ -97,20 +106,11 @@ run_test_point() {
     name=$2
     echo ""
     echo "===== test point: $dir/$name ====="
-    start_ts=$("$BB" date +%s 2>/dev/null)
-    # The bundled busybox has no `timeout` applet, so bound the test point with a
-    # watchdog instead: a hung test must not consume the whole grading budget.
-    ( cd "$dir" && sh "$name" ) &
-    test_pid=$!
-    (
-        "$BB" sleep "$PER_TEST_TIMEOUT"
-        kill -9 "$test_pid" 2>/dev/null
-    ) &
-    watchdog_pid=$!
-    wait "$test_pid"
-    kill -9 "$watchdog_pid" 2>/dev/null
-    end_ts=$("$BB" date +%s 2>/dev/null)
-    echo "===== test point finished: $name ($((end_ts - start_ts))s) ====="
+    # Run in the foreground: this shell's `wait` on a background job is not
+    # reliable on this kernel, and a test point that ran in the background could
+    # not be bounded anyway. LTP, the only suite that can hang, runs last.
+    ( cd "$dir" && sh "$name" )
+    echo "===== test point finished: $name ====="
 }
 
 run_tests() {
@@ -121,7 +121,7 @@ run_tests() {
     ONLY=""
     [ -f /STARRY_ONLY ] && ONLY=$("$BB" cat /STARRY_ONLY 2>/dev/null)
 
-    echo "Executing test points with busybox: ${BB:-<none>} (per test point limit: ${PER_TEST_TIMEOUT}s)"
+    echo "Executing test points with busybox: ${BB:-<none>}"
 
     # Test points write into the image they live on, so link their libraries
     # after the shell is in place but before anything runs.
