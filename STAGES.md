@@ -178,3 +178,22 @@ LTP 的 TBROK（多为环境相关：/dev、cgroup 等）。
   - `libctest-glibc` 保持 172 Pass!（另 45 个是真正的失败，不是加载问题）。
 
 ---
+
+## Stage 5 — 标准系统文件补齐（/etc/passwd、/boot/config）
+
+- **tag**：`eval-stage-5`
+- **问题**：LTP 的 TBROK 里有一批是"系统上本该存在的文件"缺失造成的：
+  - `getpwnam(nobody) failed: ENOENT` ×5 —— 镜像里没有 `/etc/passwd`；
+  - `Cannot parse kernel .config` ×4 —— 镜像里没有 `/boot/config-<release>`。
+- **改动**（`src/init.sh`）：跑测试点前执行 `provision_environment`，在缺失时补出
+  `/etc/passwd`（含 root/nobody）、`/etc/group`、`/boot/config-<uname -r>`（最小内核配置）。
+  全部是"有则不动"的幂等操作。
+- **说明**：`/proc/sys/kernel/tainted` 这类 procfs 节点无法在用户态补（procfs 是内核里的
+  伪文件系统），保持现状。
+- **同时确认**：libctest-glibc 剩下的 45 个失败逐条看过，属于 libc/环境层差异，不是内核缺陷：
+  - `clocale_mbfuncs`/`swprintf`：镜像里没有 UTF-8 locale 数据；
+  - `strtol`/`sscanf`/`fscanf`/`fnmatch`：glibc 自身对这些边界行为的版本差异；
+  - `pthread_cancel_points`：缺 `libgcc_s.so.1`（镜像里就没有这个库）。
+  这组基本到顶了（172/217），继续投入收益很低。
+
+---

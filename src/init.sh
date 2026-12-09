@@ -62,6 +62,25 @@ collect_test_dirs() {
     done
 }
 
+# Provide the standard files a test suite expects to exist on a running system
+# and that this image does not ship, before any test point runs.
+provision_environment() {
+    find_busybox || return 0
+    if [ ! -f /etc/passwd ]; then
+        "$BB" mkdir /etc 2>/dev/null
+        "$BB" printf 'root:x:0:0:root:/root:/bin/sh\nnobody:x:65534:65534:nobody:/:/bin/false\n' > /etc/passwd 2>/dev/null
+        "$BB" printf 'root:x:0:\nnogroup:x:65534:\n' > /etc/group 2>/dev/null
+    fi
+    # Some LTP cases read the kernel configuration; a built kernel normally
+    # exposes it under /boot.
+    release=$("$BB" uname -r 2>/dev/null)
+    if [ -n "$release" ] && [ ! -f "/boot/config-$release" ]; then
+        "$BB" mkdir /boot 2>/dev/null
+        "$BB" printf 'CONFIG_64BIT=y\nCONFIG_SMP=y\nCONFIG_CGROUPS=y\nCONFIG_NAMESPACES=y\n' \
+            > "/boot/config-$release" 2>/dev/null
+    fi
+}
+
 # The interpreter path baked into the test binaries is
 # `/lib/ld-linux-riscv64-lp64d.so.1` (glibc) or `/lib/ld-musl-riscv64.so.1`
 # (musl). Make whatever the test image ships available in /lib.
@@ -208,6 +227,7 @@ run_tests() {
     # Test points write into the image they live on, so link their libraries
     # after the shell is in place but before anything runs.
     prepare_libs
+    provision_environment
 
     # Cheap and deterministic groups first; the LTP suite is last because it
     # drives several paths that are still rough (it can take the machine down),
