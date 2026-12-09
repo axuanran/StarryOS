@@ -79,7 +79,11 @@ prepare_libs() {
         # In musl, libc.so *is* the dynamic loader, and the interpreter path baked
         # into the test binaries is /lib/ld-musl-<arch>.so.1 (not libc.so).
         if [ -f "$dir/lib/libc.so" ]; then
-            for loader in ld-musl-riscv64.so.1 ld-musl-riscv64-lp64d.so.1; do
+            # The image ships three interpreter names: the plain one, the lp64d
+            # one and the soft-float (`-sf`) one, so link them all to the musl
+            # libc (which is itself the dynamic loader).
+            for loader in ld-musl-riscv64.so.1 ld-musl-riscv64-lp64d.so.1 \
+                          ld-musl-riscv64-sf.so.1 ld-musl-riscv64-lp64.so.1; do
                 [ -e "/lib/$loader" ] || "$BB" ln -s "$dir/lib/libc.so" "/lib/$loader" 2>/dev/null
             done
         fi

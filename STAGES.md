@@ -152,3 +152,29 @@ LTP 两组各跑到 600s 墙钟预算后主动闭合（共 226 个用例、160 �
 
 下一批目标：libctest 的 110 个段错误（musl 组）、unixbench-musl 的 27 个段错误、
 LTP 的 TBROK（多为环境相关：/dev、cgroup 等）。
+
+## Stage 4 — 软浮点 musl loader：libctest 全过、unixbench 段错误归零
+
+- **tag**：`eval-stage-4`
+- **问题**：上一轮基准里 `libctest-musl` 有 **110 个段错误**（217 个用例只过了 107 个），
+  `unixbench-musl` 有 **27 个段错误**；而同样用例的 `libctest-glibc` 却是 0 段错误。
+- **定位**：统计镜像里所有二进制的 `PT_INTERP`，发现 musl 目录下有 **三种 loader 名字**：
+
+  | interp | 文件数 |
+  |---|---|
+  | `/lib/ld-musl-riscv64.so.1` | 1950 |
+  | `/lib/ld-linux-riscv64-lp64d.so.1` | 33 |
+  | `/lib/ld-musl-riscv64-sf.so.1` | **23** |
+
+  `prepare_libs` 之前只链了前两个的别名。缺的是**软浮点 musl loader**，而
+  `entry-dynamic.exe`（libctest 的 dynamic 用例）和 unixbench 的 `dhry2reg`/`looper`/`context1`
+  等 23 个二进制恰好都用它 —— exec 找不到解释器，表现为段错误。
+- **改动**（`src/init.sh`）：把所有 musl loader 别名都链到镜像自带的 musl `libc.so`：
+  `ld-musl-riscv64.so.1`、`ld-musl-riscv64-lp64d.so.1`、`ld-musl-riscv64-sf.so.1`、`ld-musl-riscv64-lp64.so.1`。
+- **前后对比**（单跑 `libctest_testcode.sh,unixbench_testcode.sh`）：
+  - `libctest-musl`：**107 → 217 个 Pass!（217/217 全过）**，段错误 **110 → 0**；
+  - `unixbench-musl`：段错误 **27 → 0**，并输出真实基准值
+    （DHRY2 50041642 lps、WHETSTONE 1093 MFLOPS、SYSCALL 1141724 lps、PIPE 733859 lps …）；
+  - `libctest-glibc` 保持 172 Pass!（另 45 个是真正的失败，不是加载问题）。
+
+---
