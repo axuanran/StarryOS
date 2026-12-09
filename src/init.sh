@@ -75,6 +75,10 @@ ensure_shell() {
     # busybox `mkdir -p` tries to create "/" once the components are stripped and
     # treats the resulting EINVAL as fatal, so create each level explicitly.
     [ -d /bin ] || "$BB" mkdir /bin 2>/dev/null
+    # Install the whole applet set, not just `sh`: the test scripts call plain
+    # commands (mkdir, rmdir, basename, cp, ...) that only exist as busybox
+    # applets. Without them LTP's scripts spin in a loop of "not found".
+    "$BB" --install -s /bin 2>/dev/null
     if [ ! -x /bin/sh ]; then
         "$BB" cp "$BB" /bin/sh 2>/dev/null || "$BB" ln -s "$BB" /bin/sh 2>/dev/null
         "$BB" chmod 755 /bin/sh 2>/dev/null
