@@ -35,15 +35,16 @@ echo
 # Seconds a single LTP case may run before it is killed.
 PER_CASE_TIMEOUT=60
 
-# The tickers below append "." plus a newline, i.e. 2 bytes per second, so the
-# budget constants are byte counts: 600 B ~= 300 s, 5400 B ~= 2700 s.
+# The tickers below append "." plus a newline and busybox `sleep 1` runs at
+# 0.6-1.0 s, so one tick is ~2 bytes and roughly 0.8 s of wall-clock time:
+# 600 B ~= 5 min, 1500 B ~= 12 min, 10000 B ~= 80 min.
 
 # LTP ships ~2800 cases per architecture set and some of them are very slow, so
 # bound the group by wall-clock time (via a one-tick-per-second counter file: the
 # `date` applet does not work on this kernel) and always close it with its END
 # marker instead of being cut off by the grading time limit with no marker.
 LTP_CASE_LIMIT=400
-LTP_TICK_BUDGET=600
+LTP_TICK_BUDGET=1500
 LTP_TICK_FILE=/tmp/ltp_ticks
 # One stop file per ABI directory: the previous group's ticker must not be
 # revived when the next group removes its own stop file.
@@ -51,7 +52,7 @@ LTP_TICK_STOP_BASE=/tmp/ltp_ticks.stop
 
 # Overall wall-clock budget for the whole run, so the machine always powers off
 # by itself instead of being killed by the grader in the middle of a group.
-GLOBAL_TICK_BUDGET=5400
+GLOBAL_TICK_BUDGET=10000
 GLOBAL_TICK_FILE=/tmp/run_ticks
 GLOBAL_TICK_STOP=/tmp/run_ticks.stop
 
