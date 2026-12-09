@@ -212,3 +212,32 @@ LTP 的 TBROK（多为环境相关：/dev、cgroup 等）。
 - **说明**：预算用 ticker 文件而不是 `date`，因为该内核上 `date` applet 不可用（见 Stage 3）。
 
 ---
+
+## 全量基准（Stage 5 之后，commit `fbbaeef` 的代码）
+
+一轮完整跑批：**24/24 组执行并闭合、正常关机（exit 0）、总耗时 2641s（44 分钟）**。
+
+| 组 | musl | glibc |
+|---|---|---|
+| basic / busybox / lua / libcbench / cyclictest | 正常 | 正常 |
+| **libctest** | **217/217 Pass!**（此前 107，110 个段错误） | 172 Pass!（45 个 libc 层差异，见 Stage 5） |
+| lmbench / iozone / iperf / netperf | 完整 END | 完整 END |
+| **unixbench** | 真实基准数值（此前 27 个段错误） | 真实基准数值 |
+| **ltp** | 223 用例：**91 TPASS** / 229 类断言失败 / 62 TBROK | 223 用例：**89 TPASS** / 63 TBROK |
+
+LTP 两组各跑满 600s 预算，合计 **180 个 TPASS**（Stage 3 时为 160）。
+补齐 `/etc/passwd`、`/boot/config-*` 后，`getpwnam(nobody)` 与 `Cannot parse kernel .config`
+这两类 TBROK 已归零。
+
+> Stage 6 的组顺序调整与全局预算（45 分钟）在下一轮全量跑批中验证。
+
+### 累计改善（相对最初的评测基线）
+
+| 指标 | 最初 | 现在 |
+|---|---|---|
+| 完整跑批能否正常收尾 | 中途关机、8 组无 END | 24/24 组闭合、正常关机 |
+| libctest-musl | 107 Pass! / 110 段错误 | **217/217 全过** |
+| libctest-glibc | 172 Pass! | 172 Pass!（其余为 libc 层差异） |
+| unixbench-musl | 27 段错误 | 正常出基准值 |
+| LTP TPASS（两组合计） | 0（2 个用例后整机关机） | **180** |
+| iperf / netperf | 无 END 标记 | 全部 success + END |
