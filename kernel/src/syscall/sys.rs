@@ -12,13 +12,21 @@ use starry_vm::{VmMutPtr, vm_write_slice};
 
 use crate::task::processes;
 
-/// `reboot(2)` / `poweroff`: shut the machine down.
+/// `reboot(2)`.
 ///
-/// The competition harness expects the OS to switch the machine off once every
-/// test point has been executed.
-pub fn sys_reboot() -> AxResult<isize> {
-    info!("System is powering off");
-    axhal::power::system_off();
+/// Only `LINUX_REBOOT_CMD_POWER_OFF` switches the machine off: the competition
+/// harness expects that after the last test point, but test programs (LTP has
+/// several) call `reboot()` with other commands and must not be able to stop the
+/// machine, so everything else is refused with `EPERM`.
+pub fn sys_reboot(cmd: u32) -> AxResult<isize> {
+    const LINUX_REBOOT_CMD_POWER_OFF: u32 = 0x4321_fedc;
+
+    if cmd == LINUX_REBOOT_CMD_POWER_OFF {
+        info!("System is powering off");
+        axhal::power::system_off();
+    }
+    warn!("reboot with unsupported command {cmd:#x}");
+    Err(AxError::OperationNotPermitted)
 }
 
 pub fn sys_getuid() -> AxResult<isize> {

@@ -515,7 +515,7 @@ pub fn handle_syscall(uctx: &mut UserContext) {
         Sysno::riscv_flush_icache => sys_riscv_flush_icache(),
 
         // power
-        Sysno::reboot => sys_reboot(),
+        Sysno::reboot => sys_reboot(uctx.arg2() as u32),
 
         // sync
         Sysno::membarrier => sys_membarrier(uctx.arg0() as _, uctx.arg1() as _, uctx.arg2() as _),

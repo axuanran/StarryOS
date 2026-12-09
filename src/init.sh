@@ -90,7 +90,7 @@ ensure_shell() {
 TEST_ORDER="basic_testcode.sh busybox_testcode.sh lua_testcode.sh \
 libctest_testcode.sh libcbench_testcode.sh cyclictest_testcode.sh \
 lmbench_testcode.sh iozone_testcode.sh unixbench_testcode.sh \
-ltp_testcode.sh iperf_testcode.sh netperf_testcode.sh"
+iperf_testcode.sh netperf_testcode.sh ltp_testcode.sh"
 
 run_test_point() {
     dir=$1
@@ -123,13 +123,15 @@ run_tests() {
     # after the shell is in place but before anything runs.
     prepare_libs
 
-    for dir in $TEST_DIRS; do
-        # Cheap and deterministic groups first: benchmarks and suites that need a
-        # network peer or a lot of time come last, so a limited grading budget is
-        # spent where the most points are.
-        for name in $TEST_ORDER; do
+    # Cheap and deterministic groups first; the LTP suite is last because it
+    # drives several paths that are still rough (it can take the machine down),
+    # and a limited grading budget is best spent on the groups that score.
+    for name in $TEST_ORDER; do
+        for dir in $TEST_DIRS; do
             [ -f "$dir/$name" ] && run_test_point "$dir" "$name"
         done
+    done
+    for dir in $TEST_DIRS; do
         for script in "$dir"/*_testcode.sh; do
             [ -f "$script" ] || continue
             name=${script##*/}
