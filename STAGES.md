@@ -109,3 +109,23 @@ qemu-system-riscv64 -machine virt -kernel kernel-rv -m 1G -nographic -smp 1 \
     整组有确定的收敛时间与完整 END 标记。
 
 ---
+
+## Stage 3 — 组尾标记全部闭合 + LTP 时间预算
+
+- **tag**：`eval-stage-3`
+- **问题**：上一轮基线里 8 个组没有 END 标记（lmbench、iperf、netperf、unixbench-glibc、ltp），
+  评测若要求 START/END 配对，这些组会整组作废。
+- **定位**：
+  - `iperf`/`netperf`/`lmbench` 实测都能跑完并打印自己的 END 标记——之前缺标记是
+    Stage 1 里那个坏掉的 watchdog 把测试 shell 杀掉造成的（脚本被杀，末尾的 echo 自然没执行）；
+  - `ltp` 缺标记是因为组太大，被评测时限截断；用例本身也可能永久阻塞。
+- **改动**（`src/init.sh`）：
+  - LTP 组增加**墙钟预算** `LTP_SECONDS_BUDGET=600`（这个内核的 `date` applet 不可用，
+    所以用后台每秒钟写一个字节的 ticker 文件计数），到点主动打印 END 标记闭合整组；
+    同时保留 `LTP_CASE_LIMIT=400` 作为兜底。
+- **结果**：单独跑 `iperf_testcode.sh,netperf_testcode.sh`，`iperf-musl/glibc`、
+  `netperf-musl/glibc` 四组全部正常打印 END，且 iperf 各子项均为 `success`
+  （说明网络栈 + 回环是通的）；全量跑批中 `lmbench-musl/glibc`、`iozone-*`、
+  `unixbench-*` 现在也都带 END 标记。
+
+---

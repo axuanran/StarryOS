@@ -35,10 +35,13 @@ echo
 # Seconds a single LTP case may run before it is killed.
 PER_CASE_TIMEOUT=60
 
-# LTP ships ~2800 cases per architecture set (~1.5s each, i.e. over an hour).
-# Run a bounded prefix so the group always closes with its END marker instead of
-# being cut off by the grading time limit with no marker at all.
+# LTP ships ~2800 cases per architecture set and some of them are very slow, so
+# bound the group by wall-clock time (via a one-tick-per-second counter file: the
+# `date` applet does not work on this kernel) and always close it with its END
+# marker instead of being cut off by the grading time limit with no marker.
 LTP_CASE_LIMIT=400
+LTP_SECONDS_BUDGET=600
+LTP_TICK_FILE=/tmp/ltp_ticks
 
 # Directories that contain `*_testcode.sh`, searched on the root filesystem and
 # on the extra disks mounted by the kernel at /mnt/disk<N>.
@@ -144,10 +147,18 @@ run_ltp_group() {
     echo ""
     echo "#### OS COMP TEST GROUP START ltp-$suffix ####"
     ran=0
+    : > "$LTP_TICK_FILE"
+    ( while :; do "$BB" sleep 1; echo . >> "$LTP_TICK_FILE"; done ) &
+    ticker_pid=$!
     for case_file in "$dir"/ltp/testcases/bin/*; do
         [ -f "$case_file" ] || continue
         if [ "$ran" -ge "$LTP_CASE_LIMIT" ]; then
             echo "LTP: case limit ($LTP_CASE_LIMIT) reached, closing the group"
+            break
+        fi
+        ticks=$("$BB" wc -c < "$LTP_TICK_FILE" 2>/dev/null)
+        if [ -n "$ticks" ] && [ "$ticks" -ge "$LTP_SECONDS_BUDGET" ]; then
+            echo "LTP: time budget (${LTP_SECONDS_BUDGET}s) reached, closing the group"
             break
         fi
         ran=$((ran + 1))
@@ -156,6 +167,7 @@ run_ltp_group() {
         run_bounded "$dir" "$case_file"
         echo "FAIL LTP CASE $case_name : $?"
     done
+    kill -9 "$ticker_pid" 2>/dev/null
     echo ""
     echo "#### OS COMP TEST GROUP END ltp-$suffix ####"
 }
