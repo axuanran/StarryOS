@@ -241,3 +241,27 @@ LTP 两组各跑满 600s 预算，合计 **180 个 TPASS**（Stage 3 时为 160�
 | unixbench-musl | 27 段错误 | 正常出基准值 |
 | LTP TPASS（两组合计） | 0（2 个用例后整机关机） | **180** |
 | iperf / netperf | 无 END 标记 | 全部 success + END |
+
+## Stage 7 — `wait(2)` 优先报告子进程状态，不再被信号抢先打断
+
+- **tag**：`eval-stage-7`
+- **问题**：LTP 的 TBROK 里 **45/60 都是 `waitpid(...) failed: EINTR`**，每个这样的 TBROK
+  都会让一个用例直接中止，白白丢掉分数。
+- **定位**：`sys_wait4` 用的是 `axtask::future::interruptible()`，而它**先检查"是否有待处理信号"、
+  再 poll 内部 future**。于是即使子进程已经退出、状态已经可读，只要同时有一个信号待处理，
+  系统调用就返回 `EINTR`；LTP 的 `tst_test` 不重试 EINTR，直接记 TBROK。
+- **改动**（`kernel/src/syscall/task/wait.rs`）：不再用 `interruptible`，改成自己的 poll 循环 ——
+  **先尝试 `check_children()`**，只有确实没有可报告的子进程时才检查中断并返回 `EINTR`。
+  语义上更接近 Linux：状态可读时优先返回状态。
+- **前后对比**（单跑 LTP，600s 预算）：
+
+  | 指标 | 修复前 | 修复后 |
+  |---|---|---|
+  | 用例数 | 223 | 225 |
+  | **TPASS** | **91** | **182** |
+  | TBROK | 60 | 94（跑起来的用例变多） |
+  | 其中 EINTR | 45 | 59（占比 20% → 26%，但绝对通过数翻倍） |
+
+  同一时间预算下 **TPASS 翻倍**（91 → 182），是到目前为止性价比最高的单点修复。
+
+---

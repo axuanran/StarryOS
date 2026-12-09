@@ -4,7 +4,7 @@ use core::{future::poll_fn, task::Poll};
 use axerrno::{AxError, AxResult, LinuxError};
 use axtask::{
     current,
-    future::{block_on, interruptible},
+    future::block_on,
 };
 use bitflags::bitflags;
 use linux_raw_sys::general::{
@@ -105,13 +105,19 @@ pub fn sys_waitpid(pid: i32, exit_code: *mut i32, options: u32) -> AxResult<isiz
         }
     };
 
-    block_on(interruptible(poll_fn(|cx| {
-        match check_children().transpose() {
-            Some(res) => Poll::Ready(res),
-            None => {
+    // Report a child that already changed state before giving in to a pending
+    // signal: `axtask::future::interruptible` checks for interrupts first, which
+    // turns a perfectly available wait result into EINTR. Test suites (LTP) treat
+    // such an EINTR as a hard error and abort the case.
+    block_on(poll_fn(|cx| match check_children().transpose() {
+        Some(res) => Poll::Ready(res),
+        None => {
+            if curr.poll_interrupt(cx).is_ready() {
+                Poll::Ready(Err(AxError::Interrupted))
+            } else {
                 proc_data.child_exit_event.register(cx.waker());
                 Poll::Pending
             }
         }
-    })))?
+    }))
 }
