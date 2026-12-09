@@ -42,11 +42,15 @@ PER_CASE_TIMEOUT=60
 LTP_CASE_LIMIT=400
 LTP_SECONDS_BUDGET=600
 LTP_TICK_FILE=/tmp/ltp_ticks
+# One stop file per ABI directory: the previous group's ticker must not be
+# revived when the next group removes its own stop file.
+LTP_TICK_STOP_BASE=/tmp/ltp_ticks.stop
 
 # Overall wall-clock budget for the whole run, so the machine always powers off
 # by itself instead of being killed by the grader in the middle of a group.
 GLOBAL_SECONDS_BUDGET=2700
 GLOBAL_TICK_FILE=/tmp/run_ticks
+GLOBAL_TICK_STOP=/tmp/run_ticks.stop
 
 # Directories that contain `*_testcode.sh`, searched on the root filesystem and
 # on the extra disks mounted by the kernel at /mnt/disk<N>.
@@ -176,7 +180,9 @@ run_ltp_group() {
     echo "#### OS COMP TEST GROUP START ltp-$suffix ####"
     ran=0
     : > "$LTP_TICK_FILE"
-    ( while :; do "$BB" sleep 1; echo . >> "$LTP_TICK_FILE"; done ) &
+    stop_file="$LTP_TICK_STOP_BASE.$suffix"
+    rm -f "$stop_file"
+    ( while [ ! -f "$stop_file" ]; do "$BB" sleep 1; echo . >> "$LTP_TICK_FILE"; done ) &
     ticker_pid=$!
     for case_file in "$dir"/ltp/testcases/bin/*; do
         [ -f "$case_file" ] || continue
@@ -195,6 +201,7 @@ run_ltp_group() {
         run_bounded "$dir" "$case_file"
         echo "FAIL LTP CASE $case_name : $?"
     done
+    : > "$stop_file"
     kill -9 "$ticker_pid" 2>/dev/null
     echo ""
     echo "#### OS COMP TEST GROUP END ltp-$suffix ####"
@@ -235,7 +242,8 @@ run_tests() {
     provision_environment
 
     : > "$GLOBAL_TICK_FILE"
-    ( while :; do "$BB" sleep 1; echo . >> "$GLOBAL_TICK_FILE"; done ) &
+    rm -f "$GLOBAL_TICK_STOP"
+    ( while [ ! -f "$GLOBAL_TICK_STOP" ]; do "$BB" sleep 1; echo . >> "$GLOBAL_TICK_FILE"; done ) &
     global_ticker_pid=$!
 
     # Cheap and deterministic groups first, then LTP (it produces the most
@@ -271,6 +279,7 @@ run_tests() {
         done
     done
 
+    : > "$GLOBAL_TICK_STOP"
     kill -9 "$global_ticker_pid" 2>/dev/null
     echo ""
     echo "===== all test points finished, powering off ====="
