@@ -80,11 +80,16 @@ pub fn sys_clone3(uctx: &UserContext, args: *const u8, size: usize) -> AxResult<
         debug!("sys_clone3: size {size} larger than expected, using known fields only");
     }
 
+    // Linux ignores any bytes beyond the largest structure the kernel knows
+    // about, and user space routinely passes a `struct clone_args` built from
+    // newer headers (LTP does). Only the known prefix may be copied, otherwise
+    // this slice index panics and takes the whole machine down.
+    let copy_len = size.min(core::mem::size_of::<Clone3Args>());
     let mut buffer = [0u8; core::mem::size_of::<Clone3Args>()];
     // SAFETY: MaybeUninit<T> is compatible with T, and we're filling in the
     // buffer with bytes read from the user
     vm_read_slice(args, unsafe {
-        mem::transmute::<&mut [u8], &mut [MaybeUninit<u8>]>(&mut buffer[..size])
+        mem::transmute::<&mut [u8], &mut [MaybeUninit<u8>]>(&mut buffer[..copy_len])
     })?;
     let clone3_args: Clone3Args =
         bytemuck::try_pod_read_unaligned(&buffer).map_err(|_| AxError::InvalidInput)?;

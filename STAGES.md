@@ -361,3 +361,20 @@ LTP 两组各跑满 600s 预算，合计 **180 个 TPASS**（Stage 3 时为 160�
   lmbench/iozone/unixbench 的尾部，而不是 LTP 的用例。
 
 ---
+
+## Stage 12 — `clone3` 越界 panic（会打断整轮评测）
+
+- **tag**：`eval-stage-12`
+- **现象**：把 LTP 预算调大后，跑到 `clone302` 时内核 panic：
+  `panicked at kernel/src/syscall/task/clone3.rs:87:72: range end index 89 out of range for slice of length 88`，
+  随后整机按 panic 处理关机 —— **该轮剩下的所有测试点全部丢失**。
+- **定位**：`sys_clone3` 把用户传入的 `clone_args` 按用户给的 `size` 拷进固定
+  `[u8; size_of::<Clone3Args>()]`（88 字节）缓冲区，`&mut buffer[..size]` 在
+  `size > 88` 时直接越界 panic。LTP 用新头文件构造的结构体比本内核认识的大。
+- **改动**（`kernel/src/syscall/task/clone3.rs`）：按 Linux 语义只拷贝
+  `min(size, size_of::<Clone3Args>())` 字节，多余字段忽略；`size < 88` 仍返回 `EINVAL`。
+- **验证**：写了最小复现程序（用 `riscv64-linux-musl-gcc` 静态编译，`size=104` 调用 `clone3`）：
+  - 修复前：内核 panic、关机；
+  - 修复后：`NOPANIC clone3(size=104) -> child pid=27 status=1792`，子进程正常创建回收。
+
+---
