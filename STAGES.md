@@ -317,7 +317,11 @@ LTP 两组各跑满 600s 预算，合计 **180 个 TPASS**（Stage 3 时为 160�
   （`tainted` 返回 `0`，即内核未被污染）。
 - **验证**：
   - `ls /proc/sys/kernel` → `hostname ostype panic_on_oops tainted osrelease panic pid_max version`；
-  - 单跑 LTP：日志里 `tainted` 相关错误 **4 → 0**，同一 600 字节预算窗口内
-    用例 220 个、**TPASS 184**。
+  - 单跑 LTP：日志里 `tainted` 相关错误 **4 → 0**。
+
+> **关于 LTP 用例数的波动**：预算按"ticker 每秒一字节"计数，而 busybox `sleep 1` 的实际
+> 时长在 0.6~1.0s 之间浮动，所以同一个 600 字节预算在不同轮次会覆盖 113~220 个用例
+> （TPASS 93~184）。这是测量口径的抖动，不是功能差异；比较 LTP 改善时请以"同一轮里
+> 前后的错误类型"为准（例如 TBROK 的具体原因），而不是跨轮的 TPASS 绝对值。
 
 ---
