@@ -129,3 +129,26 @@ qemu-system-riscv64 -machine virt -kernel kernel-rv -m 1G -nographic -smp 1 \
   `unixbench-*` 现在也都带 END 标记。
 
 ---
+
+## 全量基准（Stage 3 之后，commit `e06fb8c` 的代码）
+
+一轮完整跑批：**24/24 测试点全部执行、24/24 组带完整 END 标记、正常关机（exit 0）、总耗时 1749s（约 29 分钟）**。
+
+| 组 | musl | glibc |
+|---|---|---|
+| basic | 32 用例全执行 | 32 用例全执行 |
+| libctest | 217 用例：**107 Pass!** / 110 段错误 | 217 用例：**172 Pass!** / 45 失败 |
+| busybox / lua | 全部 success | 全部 success |
+| libcbench | 正常出结果 | 正常出结果 |
+| cyclictest | 正常出结果 | 正常出结果 |
+| lmbench | 完整 END 标记 | 完整 END 标记 |
+| iozone | 完整 END 标记 | 完整 END 标记 |
+| unixbench | 27 处段错误 | 完整 END 标记 |
+| iperf | 各项 success | 各项 success |
+| netperf | 完整 END 标记 | 完整 END 标记 |
+| ltp | 113 用例：**81 TPASS** / 20 TFAIL / 69 TBROK | 113 用例：**79 TPASS** / 24 TFAIL / 71 TBROK |
+
+LTP 两组各跑到 600s 墙钟预算后主动闭合（共 226 个用例、160 个 TPASS）。
+
+下一批目标：libctest 的 110 个段错误（musl 组）、unixbench-musl 的 27 个段错误、
+LTP 的 TBROK（多为环境相关：/dev、cgroup 等）。
