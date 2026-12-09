@@ -197,3 +197,18 @@ LTP 的 TBROK（多为环境相关：/dev、cgroup 等）。
   这组基本到顶了（172/217），继续投入收益很低。
 
 ---
+
+## Stage 6 — 跑批顺序调整 + 全局墙钟预算
+
+- **tag**：`eval-stage-6`
+- **问题**：unixbench 修好之后会真正跑完所有子项，单轮总耗时从 ~29 分钟涨到接近 50 分钟：
+  轻量组 ~5 分钟 + lmbench/iozone/unixbench ~20 分钟 + LTP 两组各 600s。
+  一旦评测总时限低于这个数，被截断的会是**排在最后**的组，而 LTP 恰好是能贡献最多用例的组。
+- **改动**（`src/init.sh`）：
+  1. 顺序改为：basic → busybox → lua → libctest → libcbench → cyclictest → iperf → netperf →
+     **ltp** → lmbench → iozone → unixbench（把最慢的基准放到最后）；
+  2. 增加**全局墙钟预算** `GLOBAL_SECONDS_BUDGET=2700`（45 分钟）：由每秒写一字节的 ticker 计数，
+     超预算就打印说明并跳过剩余测试点，然后主动关机 —— 保证"干净收尾"而不是被评测机中途 kill。
+- **说明**：预算用 ticker 文件而不是 `date`，因为该内核上 `date` applet 不可用（见 Stage 3）。
+
+---

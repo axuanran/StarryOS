@@ -43,6 +43,11 @@ LTP_CASE_LIMIT=400
 LTP_SECONDS_BUDGET=600
 LTP_TICK_FILE=/tmp/ltp_ticks
 
+# Overall wall-clock budget for the whole run, so the machine always powers off
+# by itself instead of being killed by the grader in the middle of a group.
+GLOBAL_SECONDS_BUDGET=2700
+GLOBAL_TICK_FILE=/tmp/run_ticks
+
 # Directories that contain `*_testcode.sh`, searched on the root filesystem and
 # on the extra disks mounted by the kernel at /mnt/disk<N>.
 TEST_DIRS=""
@@ -132,8 +137,8 @@ ensure_shell() {
 # Test points in execution order (the grader does not care about the order).
 TEST_ORDER="basic_testcode.sh busybox_testcode.sh lua_testcode.sh \
 libctest_testcode.sh libcbench_testcode.sh cyclictest_testcode.sh \
-lmbench_testcode.sh iozone_testcode.sh unixbench_testcode.sh \
-iperf_testcode.sh netperf_testcode.sh ltp_testcode.sh"
+iperf_testcode.sh netperf_testcode.sh ltp_testcode.sh \
+lmbench_testcode.sh iozone_testcode.sh unixbench_testcode.sh"
 
 # Runs "$2" from directory "$1" and kills it after PER_CASE_TIMEOUT seconds.
 # A test can be interrupted mid-wait by SIGUSR1 (LTP does that), so re-wait
@@ -229,9 +234,13 @@ run_tests() {
     prepare_libs
     provision_environment
 
-    # Cheap and deterministic groups first; the LTP suite is last because it
-    # drives several paths that are still rough (it can take the machine down),
-    # and a limited grading budget is best spent on the groups that score.
+    : > "$GLOBAL_TICK_FILE"
+    ( while :; do "$BB" sleep 1; echo . >> "$GLOBAL_TICK_FILE"; done ) &
+    global_ticker_pid=$!
+
+    # Cheap and deterministic groups first, then LTP (it produces the most
+    # individual results), then the slow benchmarks, so that a limited grading
+    # budget is spent where the most points are.
     selected() {
         [ -z "$ONLY" ] && return 0
         case ",$ONLY," in
@@ -241,6 +250,11 @@ run_tests() {
     }
 
     for name in $TEST_ORDER; do
+        elapsed=$("$BB" wc -c < "$GLOBAL_TICK_FILE" 2>/dev/null)
+        if [ -n "$elapsed" ] && [ "$elapsed" -ge "$GLOBAL_SECONDS_BUDGET" ]; then
+            echo "RUNNER: global budget (${GLOBAL_SECONDS_BUDGET}s) reached, skipping the rest"
+            break
+        fi
         for dir in $TEST_DIRS; do
             [ -f "$dir/$name" ] || continue
             selected "$name" && run_test_point "$dir" "$name"
@@ -257,6 +271,7 @@ run_tests() {
         done
     done
 
+    kill -9 "$global_ticker_pid" 2>/dev/null
     echo ""
     echo "===== all test points finished, powering off ====="
     [ -n "$BB" ] && "$BB" sync 2>/dev/null
