@@ -378,3 +378,22 @@ LTP 两组各跑满 600s 预算，合计 **180 个 TPASS**（Stage 3 时为 160�
   - 修复后：`NOPANIC clone3(size=104) -> child pid=27 status=1792`，子进程正常创建回收。
 
 ---
+
+## Stage 13 — 无路由地址的 `connect` 不再 panic
+
+- **tag**：`eval-stage-13`
+- **现象**：LTP 的 `connect01` 用例让内核 panic：
+  `panicked at axnet-ng/src/service.rs:48: no route to destination: 0.0.0.0`，整机关机，
+  该轮剩下的测试点全丢。
+- **定位**：`Service::get_source_address()` 在路由表查不到目标时直接 `panic!`。
+  在没有网络设备（或没有默认路由）的配置下，用户态一个 `connect(0.0.0.0)` 就能打崩内核。
+- **改动**（vendor `axnet-ng` + `[patch.crates-io]`）：
+  - `get_source_address` 改为返回 `Option<IpAddress>`；
+  - `tcp::connect`、`udp::connect`、`udp::send` 三处调用点改为无路由时返回 `EINVAL`
+    （与 Linux 对 `connect(0.0.0.0)` 返回 `EINVAL` 的行为一致）。
+- **验证**：静态编译的复现程序 `connect(0.0.0.0)`：
+  - 有网卡：`NOPANIC connect(0.0.0.0) rc=-1 errno=111 (Connection refused)`；
+  - **无网卡**（LTP 触发 panic 的场景）：`NOPANIC connect(0.0.0.0) rc=-1 errno=22 (Invalid argument)`，
+    且随后 `STILL_ALIVE`，机器不再关机。
+
+---

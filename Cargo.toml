@@ -91,3 +91,4 @@ all-features = true
 # Let the kernel mount every attached block device (rootfs + optional test image).
 [patch.crates-io]
 axfs-ng = { path = "vendor/axfs-ng" }
+axnet-ng = { path = "vendor/axnet-ng" }
