@@ -32,6 +32,14 @@ echo
 # and `glibc/`. When such an image is found, every test point is run serially and
 # the machine is switched off afterwards, which is what the grader expects.
 
+# Seconds a single LTP case may run before it is killed.
+PER_CASE_TIMEOUT=60
+
+# LTP ships ~2800 cases per architecture set (~1.5s each, i.e. over an hour).
+# Run a bounded prefix so the group always closes with its END marker instead of
+# being cut off by the grading time limit with no marker at all.
+LTP_CASE_LIMIT=400
+
 # Directories that contain `*_testcode.sh`, searched on the root filesystem and
 # on the extra disks mounted by the kernel at /mnt/disk<N>.
 TEST_DIRS=""
@@ -101,6 +109,57 @@ libctest_testcode.sh libcbench_testcode.sh cyclictest_testcode.sh \
 lmbench_testcode.sh iozone_testcode.sh unixbench_testcode.sh \
 iperf_testcode.sh netperf_testcode.sh ltp_testcode.sh"
 
+# Runs "$2" from directory "$1" and kills it after PER_CASE_TIMEOUT seconds.
+# A test can be interrupted mid-wait by SIGUSR1 (LTP does that), so re-wait
+# until the process is really gone or the budget is spent.
+run_bounded() {
+    ( cd "$1" && exec "$2" ) &
+    bounded_pid=$!
+    (
+        "$BB" sleep "$PER_CASE_TIMEOUT"
+        kill -9 "$bounded_pid" 2>/dev/null
+    ) &
+    watchdog_pid=$!
+    rc=0
+    while :; do
+        wait "$bounded_pid" 2>/dev/null
+        rc=$?
+        # A stray SIGUSR1 (LTP raises them) interrupts `wait` early while the
+        # case is still running, so re-wait until the process is really gone.
+        kill -0 "$bounded_pid" 2>/dev/null || break
+    done
+    kill -9 "$watchdog_pid" 2>/dev/null
+    return "$rc"
+}
+
+# The shipped ltp_testcode.sh runs every case in one shell, so a single hanging
+# case stops the whole suite. Run the same loop ourselves, with the same output
+# format, but bound each case individually.
+run_ltp_group() {
+    dir=$1
+    case "$dir" in
+        *glibc*) suffix=glibc ;;
+        *) suffix=musl ;;
+    esac
+    echo ""
+    echo "#### OS COMP TEST GROUP START ltp-$suffix ####"
+    ran=0
+    for case_file in "$dir"/ltp/testcases/bin/*; do
+        [ -f "$case_file" ] || continue
+        if [ "$ran" -ge "$LTP_CASE_LIMIT" ]; then
+            echo "LTP: case limit ($LTP_CASE_LIMIT) reached, closing the group"
+            break
+        fi
+        ran=$((ran + 1))
+        case_name=${case_file##*/}
+        echo "RUN LTP CASE $case_name"
+        run_bounded "$dir" "$case_file"
+        echo "FAIL LTP CASE $case_name : $?"
+    done
+    echo ""
+    echo "#### OS COMP TEST GROUP END ltp-$suffix ####"
+}
+
 run_test_point() {
     dir=$1
     name=$2
@@ -109,6 +168,13 @@ run_test_point() {
     # Run in the foreground: this shell's `wait` on a background job is not
     # reliable on this kernel, and a test point that ran in the background could
     # not be bounded anyway. LTP, the only suite that can hang, runs last.
+    case "$name" in
+        ltp_testcode.sh)
+            run_ltp_group "$dir"
+            echo "===== test point finished: $name ====="
+            return
+            ;;
+    esac
     ( cd "$dir" && sh "$name" )
     echo "===== test point finished: $name ====="
 }

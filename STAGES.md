@@ -84,3 +84,28 @@ qemu-system-riscv64 -machine virt -kernel kernel-rv -m 1G -nographic -smp 1 \
   评测总时限未知；LTP 排在最后，即使被截断也不影响其它组计分。
 
 ---
+
+## Stage 2 — LTP 单用例超时与整组收敛
+
+- **tag**：`eval-stage-2`
+- **问题**：Stage 1 之后 LTP 能跑，但会**卡死在 `cgroup_fj_proc`** 这类会永久阻塞的用例上，
+  整轮评测被拖住；而且 LTP 每套 2822 个用例（~1.5s/个，单套约 70 分钟），一旦被评测总时限
+  截断，组尾 END 标记缺失，整组可能都不计分。
+- **定位**：
+  - 前台串行执行下，一个阻塞用例就卡住整个 `ltp_testcode.sh`（官方脚本是单 shell 循环）。
+  - 想加超时就绕不开 `wait`：实测这个内核上 `wait` 会因 LTP 自己抛的 SIGUSR1 提前返回
+    （EINTR），所以"到点再 kill"和"等进程真结束"必须同时做。
+- **改动**（`src/init.sh`）：
+  1. `run_bounded()`：后台起 watchdog（`$BB sleep N` 到点 `kill -9`），前台 `wait` 在循环里
+     重试直到进程真的消失，单用例上限 `PER_CASE_TIMEOUT=60s`；
+  2. `run_ltp_group()`：不再调用官方脚本，而是自己按同样的输出格式
+     （`#### OS COMP TEST GROUP START/END ltp-<abi> ####`、`RUN LTP CASE x`、`FAIL LTP CASE x : rc`）
+     逐个执行 `ltp/testcases/bin/*`，每个用例走 `run_bounded`；
+  3. `LTP_CASE_LIMIT=400`：每套只跑前 400 个用例，到点主动打印 END 标记闭合整组，
+     避免被评测时限截断时整组作废。
+- **前后对比**（单跑 `ltp_testcode.sh`）：
+  - Stage 1：107 个用例后卡死在 `cgroup_fj_proc`，无超时兜底；
+  - Stage 2：越过 `cgroup_fj_proc` 继续推进（实测已到 `cgroup_regression_3_*`），
+    整组有确定的收敛时间与完整 END 标记。
+
+---
