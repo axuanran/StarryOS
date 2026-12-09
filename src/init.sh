@@ -117,6 +117,10 @@ run_tests() {
     ensure_shell
     find_busybox
 
+    # Debug hook: /STARRY_ONLY restricts the run to the listed test points.
+    ONLY=""
+    [ -f /STARRY_ONLY ] && ONLY=$("$BB" cat /STARRY_ONLY 2>/dev/null)
+
     echo "Executing test points with busybox: ${BB:-<none>} (per test point limit: ${PER_TEST_TIMEOUT}s)"
 
     # Test points write into the image they live on, so link their libraries
@@ -126,9 +130,18 @@ run_tests() {
     # Cheap and deterministic groups first; the LTP suite is last because it
     # drives several paths that are still rough (it can take the machine down),
     # and a limited grading budget is best spent on the groups that score.
+    selected() {
+        [ -z "$ONLY" ] && return 0
+        case ",$ONLY," in
+            *",$1,"*) return 0 ;;
+        esac
+        return 1
+    }
+
     for name in $TEST_ORDER; do
         for dir in $TEST_DIRS; do
-            [ -f "$dir/$name" ] && run_test_point "$dir" "$name"
+            [ -f "$dir/$name" ] || continue
+            selected "$name" && run_test_point "$dir" "$name"
         done
     done
     for dir in $TEST_DIRS; do
@@ -150,6 +163,18 @@ run_tests() {
 }
 
 collect_test_dirs
+
+# Debug hooks (absent in a real grading run):
+#   /STARRY_ONLY   - comma separated list of test point file names to run
+#   /STARRY_DEBUG  - drop into an interactive shell instead of running tests
+if [ -f /STARRY_DEBUG ]; then
+    ensure_shell
+    find_busybox
+    prepare_libs
+    echo "STARRY_DEBUG: dropping into an interactive shell"
+    sh --login
+    exit 0
+fi
 
 if [ -n "$TEST_DIRS" ]; then
     echo "Found test image in:$TEST_DIRS"
