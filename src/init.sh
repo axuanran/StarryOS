@@ -247,7 +247,7 @@ kill_stray_children() {
     for entry in /proc/*; do
         pid=${entry##*/}
         case "$pid" in ''|*[!0-9]*) continue ;; esac
-        case "$pid" in 2|"$me"|"$global_ticker_pid"|"$ticker_pid"|"$bounded_pid") continue ;; esac
+        case "$pid" in 2|"$me"|"$global_ticker_pid"|"$ticker_pid"|"$bounded_pid"|"$watchdog_pid") continue ;; esac
         line=""
         { IFS= read -r line < "/proc/$pid/stat"; } 2>/dev/null
         [ -n "$line" ] || continue
