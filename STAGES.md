@@ -662,3 +662,24 @@ Stage 16 之后的最终跑批再次确认 LTP **552 用例 / 623 TPASS / 0 pani
   但去抖计数逻辑没有按预期触发，调试成本超过收益，**代码已回退**，只保留结论。
 
 ---
+
+## Stage 22 — 性能退化定位（阶段五：排除每用例 watchdog，锁定 `wait` 轮询）
+
+- **tag**：`eval-stage-22`
+- **修复了上一轮的常驻 watchdog**（两个 bug）：
+  1. 上一轮 `CASE_INFO` 等常量在回退时丢失，导致 `sh: can't create : Is a directory`；
+  2. `kill_stray_children()` 每 25 个用例执行时**把 watchdog 自己也杀了**（跳过列表里没有
+     `$case_watchdog_pid`）。
+  修好后实测正常：`WD: killing 110 pid=784 after 61 ticks` —— 第 110 个用例
+  （`cgroup_fj_proc`，就是那个永久阻塞的）在 61 秒时被杀，测试继续推进。
+- **关键 A/B 结果**：用这个"每组合一个常驻 watchdog"的 runner 跑完 LTP 后，
+  **Pipe latency 仍然 = 99990.36µs**（正常 ~146µs）。
+  → 因此"每用例 spawn 一个 watchdog 进程"**被排除**，它不是退化的原因。
+- **当前剩余嫌疑**：`run_bounded` 里显式调用 `wait "$bounded_pid"` + `kill -0` 的轮询循环。
+  对照实验（Stage 21）证明：同样的用例在**纯前台**（shell 原生等待子进程）跑 300+ 个也不退化；
+  而只要经过"后台 + 显式 wait 轮询"就退化。Stack 上唯一没被排除的差异就是它。
+- **尝试但未完成**：把用例放回前台执行、由一个 wrapper 把自身 pid 写进 `/tmp/case.pid`，
+  让常驻 watchdog 按 pid 超时击杀。watchdog 启动正常但没触发击杀（wrapper 的 pid 传递未生效），
+  调试需要再来一轮，**代码已回退**，只保留结论。
+
+---
