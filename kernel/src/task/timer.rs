@@ -266,6 +266,11 @@ async fn alarm_task() {
     }
 }
 
+/// Returns the number of pending alarm entries (debug/observability).
+pub fn alarm_count() -> usize {
+    ALARM_LIST.lock().len()
+}
+
 /// Spawns the alarm task.
 pub fn spawn_alarm_task() {
     info!("Initialize alarm...");

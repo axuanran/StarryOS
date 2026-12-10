@@ -369,6 +369,23 @@ fn builder(fs: Arc<SimpleFs>) -> DirMaker {
         SimpleFile::new_regular(fs.clone(), || Ok(DUMMY_MEMINFO)),
     );
     root.add(
+        "starry_stats",
+        SimpleFile::new_regular(fs.clone(), || {
+            let procs = crate::task::processes();
+            let zombies = procs
+                .iter()
+                .filter(|p| p.proc.is_zombie())
+                .count();
+            Ok(format!(
+                "tasks: {}\nprocesses: {}\nzombies: {}\nalarms: {}\n",
+                crate::task::tasks().len(),
+                procs.len(),
+                zombies,
+                crate::task::alarm_count(),
+            ))
+        }),
+    );
+    root.add(
         "meminfo2",
         SimpleFile::new_regular(fs.clone(), || {
             let allocator = axalloc::global_allocator();

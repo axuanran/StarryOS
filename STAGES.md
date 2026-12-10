@@ -533,3 +533,46 @@ Stage 16 之后的最终跑批再次确认 LTP **552 用例 / 623 TPASS / 0 pani
 - **仍未定位**：具体是哪种资源（定时器队列、僵尸进程、page cache、文件描述符…）在累积。
 
 ---
+
+## Stage 18 — 进程泄漏收割 + 内核可观测节点（性能退化阶段二）
+
+- **tag**：`eval-stage-18`
+- **新增可观测性**：`/proc/starry_stats`，输出 `tasks / processes / zombies / alarms` 四个计数
+  （`kernel/src/pseudofs/proc.rs` + `kernel/src/task/timer.rs::alarm_count()`）。
+- **定位**：用 `/STARRY_ONLY=ltp + /STARRY_NOPOWEROFF` 跑到退化点，每 25 个用例采样：
+  ```
+  STATS-before cases=50  tasks: 37 processes: 37 zombies: 0 alarms: 61
+  STATS-before cases=100 tasks: 34 processes: 34 zombies: 0 alarms: 104
+  ```
+  **tasks/processes 随用例线性增长，但 zombies 恒为 0** —— 是"活着的残留进程"在累积（LTP 用例
+  留下的守护进程被重新挂到 init 下，没人回收），而不是僵尸。
+  `alarms` 是周期性回落的（104 → 7 → 3），**不是泄漏**，可以排除。
+- **修复**（`src/init.sh`）：
+  1. 收割条件从 `ppid == 2` 扩展为 `ppid == 2 或 ppid == $$`（实测 init 的 pid 在不同上下文下
+     表现为 2 或 shell 自己的 pid）；
+  2. 实现改成**纯 shell 内建**（`read` + `${line#*) }` + `set --`），不再为每个进程 fork `cat`/`sed`
+     —— 上一轮 Stage 15 就是因为这个开销把 LTP 覆盖砍了一半；
+  3. 每 25 个用例收割一次，同时打印收割前后的计数。
+- **验证**（单跑 musl LTP）：
+  ```
+  STATS-before cases=75  tasks: 33 processes: 33 ...
+  STATS-after  cases=75  tasks: 11 processes: 11 ...
+  STATS-before cases=100 tasks: 34 ...  -> after: 11
+  ```
+  tasks/processes 被压在 ~10，不再随用例增长。
+- **性能改善**（LTP 之后的 lmbench，正常值 → 修复前 → 现在）：
+
+  | 指标 | 正常 | 修复前 | 现在 |
+  |---|---|---|---|
+  | Simple syscall | ~1.8µs | 6.3µs | **4.2µs** |
+  | Signal handler overhead | ~12µs | 1102µs | **195µs** |
+  | Pipe latency | ~146µs | 201647µs | **100900µs** |
+
+  有明显改善但**没有根治**。
+- **新线索**：剩下的慢路径几乎都落在 **~100.9ms** 这个量级（`Pipe latency` 100900µs、
+  `Process fork+exit` 100901µs、`fork+execve` 100896µs）。这么"圆"的数字像是某个
+  **~100ms 的周期性唤醒/调度粒度**在限制唤醒延迟，而不是 CPU 被占满。
+  下一阶段应直接查调度器的 idle/唤醒路径（`ticks-per-sec=100`，即 10ms 节拍，
+  与 100ms 不符，说明另有一个 100ms 量级的定时源）。
+
+---

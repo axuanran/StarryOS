@@ -205,6 +205,11 @@ run_ltp_group() {
             break
         fi
         ran=$((ran + 1))
+        if [ $((ran % 25)) -eq 0 ]; then
+            echo "STATS-before cases=$ran $("$BB" cat /proc/starry_stats 2>/dev/null | "$BB" tr '\n' ' ')"
+            kill_stray_children
+            echo "STATS-after  cases=$ran $("$BB" cat /proc/starry_stats 2>/dev/null | "$BB" tr '\n' ' ')"
+        fi
         if [ $((ran % 10)) -eq 0 ]; then
             heap=$("$BB" sed -n 's/.*RustHeap: \([0-9]*\).*/\1/p' /proc/meminfo2 2>/dev/null)
             if [ -n "$heap" ] && [ "$heap" -gt "$LTP_HEAP_LIMIT" ]; then
@@ -231,20 +236,22 @@ run_ltp_group() {
 # Kills everything that was re-parented to init and is no longer being used.
 # The ticker processes are children of this shell too, so they must be spared.
 kill_stray_children() {
-    find_busybox || return 0
+    # No forks here: this runs inside LTP where a fork costs milliseconds on the
+    # emulated target. `read` and parameter expansion are shell builtins.
+    me=$$
     for entry in /proc/*; do
         pid=${entry##*/}
         case "$pid" in ''|*[!0-9]*) continue ;; esac
-        case "$pid" in
-            2|"$global_ticker_pid"|"$ticker_pid"|"$bounded_pid") continue ;;
-        esac
-        line=$("$BB" cat "/proc/$pid/stat" 2>/dev/null)
+        case "$pid" in 2|"$me"|"$global_ticker_pid"|"$ticker_pid"|"$bounded_pid") continue ;; esac
+        line=""
+        { IFS= read -r line < "/proc/$pid/stat"; } 2>/dev/null
         [ -n "$line" ] || continue
-        fields=$("$BB" echo "$line" | "$BB" sed 's/^[0-9]* (.*) //' 2>/dev/null)
-        set -- $fields
-        # After stripping "pid (comm) " the remaining fields start with the
-        # state, so the parent pid is the second one.
-        [ "$2" = "2" ] && kill -9 "$pid" 2>/dev/null
+        # "pid (comm) state ppid pgrp ..."  -> strip the "pid (comm) " prefix
+        rest=${line#*) }
+        set -- $rest
+        case "$2" in
+            2|"$me") kill -9 "$pid" 2>/dev/null ;;
+        esac
     done
 }
 
