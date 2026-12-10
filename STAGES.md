@@ -630,3 +630,35 @@ Stage 16 之后的最终跑批再次确认 LTP **552 用例 / 623 TPASS / 0 pani
   且 `axtask::exit()` 在分配失败上下文中是否安全未经验证，因此**已回退**，不留未验证的风险改动。
 
 ---
+
+## Stage 21 — 性能退化定位（阶段四：tick 正常，问题在 runner 的异步机制）
+
+- **tag**：`eval-stage-21`
+- **实验 1：退化状态下的 tick 频率**
+  用 `/STARRY_ONLY=ltp + /STARRY_NOPOWEROFF` 跑到 LTP 结束后进 shell，实测：
+  ```
+  Pipe latency: 99991.27 us          （正常 ~146us，退化复现）
+  /proc/interrupts: 111545 -> 112583 （10 秒 1038 次中断 = ~104 Hz = 9.6ms）
+  ```
+  **tick 频率完全正常** —— 所以"定时器节拍变慢"这个假设也被排除。
+- **实验 2：手工前台顺序跑用例（不经 runner）**
+  在调试 shell 里用 `for f in ltp/testcases/bin/*; do "$f"; done` 跳过 `crash*` 跑约 300 个用例，
+  每 2 分钟测一次 `lat_pipe`：
+  ```
+  S0 146.9us  S1 147.1us  S2 154.0us  S3 152.9us  S4 153.2us  S5 163.8us  S6 172.5us
+  ```
+  **14 分钟、300+ 用例后完全没有退化**（只从 147 缓慢爬到 172us）。
+- **实验 3：前台执行 vs runner 异步执行**
+  - 前台（`/STARRY_NOWATCHDOG`，无 watchdog、无 wait 轮询）：**60 秒跑完 107 个用例**
+    （runner 同样数量要 340 秒，**快约 5 倍**），但会**卡死在 `cgroup_fj_proc`**
+    （该用例在原始脚本里也会永久阻塞，所以 runner 的超时是必需的）；
+  - runner 异步（每用例一个 `sleep 60` watchdog + `wait` 重试循环）：慢 5 倍，
+    且 LTP 结束后 **Pipe latency = 99991us**，退化稳定复现。
+- **当前结论**：退化与"用例本身"无关，与 **runner 的异步执行机制**（每用例 spawn watchdog +
+  反复 `wait` 轮询）强相关；而 tick 频率正常，说明问题出在**大量进程/等待者的创建与销毁**
+  这条路径上，而不是时钟。
+- **本次尝试未保留**：实现"每组合一个常驻 watchdog（通过 `/tmp/case.info` 传递当前用例 pid）"
+  以同时拿到"前台的速度 + 超时保护"。watchdog 启动正常（日志可见 `WD: started pid=44`），
+  但去抖计数逻辑没有按预期触发，调试成本超过收益，**代码已回退**，只保留结论。
+
+---
