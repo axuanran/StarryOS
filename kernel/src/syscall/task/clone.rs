@@ -178,7 +178,12 @@ impl CloneArgs {
         let curr = current();
         let old_proc_data = &curr.as_thread().proc_data;
 
+        // Coarse phase timing: a fork that suddenly costs ~100ms (see STAGES.md)
+        // needs its phases separated before anything can be fixed.
+        let t0 = axhal::time::monotonic_time_nanos();
+        let mut clone_aspace_ns = t0;
         let mut new_task = new_user_task(&curr.name(), new_uctx, set_child_tid);
+        let t_task = axhal::time::monotonic_time_nanos();
 
         let tid = new_task.id().as_u64() as Pid;
         if flags.contains(CloneFlags::PARENT_SETTID) && parent_tid != 0 {
@@ -206,6 +211,7 @@ impl CloneArgs {
                 copy_from_kernel(&mut aspace.lock())?;
                 aspace
             };
+            clone_aspace_ns = axhal::time::monotonic_time_nanos();
             new_task
                 .ctx_mut()
                 .set_page_table_root(aspace.lock().page_table_root());
@@ -252,6 +258,7 @@ impl CloneArgs {
 
             proc_data
         };
+        let t_proc = axhal::time::monotonic_time_nanos();
 
         new_proc_data.proc.add_thread(tid);
 
@@ -275,6 +282,18 @@ impl CloneArgs {
 
         let task = spawn_task(new_task);
         add_task_to_table(&task);
+
+        let t_end = axhal::time::monotonic_time_nanos();
+        if t_end.saturating_sub(t0) > 5_000_000 {
+            warn!(
+                "slow clone: total {}us (task {}us, aspace {}us, proc {}us, spawn {}us)",
+                (t_end - t0) / 1000,
+                (t_task - t0) / 1000,
+                clone_aspace_ns.saturating_sub(t_task) / 1000,
+                (t_proc - clone_aspace_ns) / 1000,
+                (t_end - t_proc) / 1000,
+            );
+        }
 
         Ok(tid as _)
     }

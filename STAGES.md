@@ -812,3 +812,31 @@ Pipe latency: 99993.25 us     （正常 ~146us）
 
 至此可以确定：这 ~100ms 是**内核调度/唤醒路径在被大量进程创建销毁推高后的真实性能缺陷**，
 不是任何测试脚本或构建配置的问题。
+
+## Stage 27 — 定位到"fork 的地址空间克隆"（退化阶段八：找到 ~100ms 的出处）
+
+- **tag**：`eval-stage-27`
+- **改动**（`kernel/src/syscall/task/clone.rs`）：给 `do_clone` 加分段计时，
+  超过 5ms 就打一条 `slow clone: total/Xus (task, aspace, proc, spawn)` 日志。
+- **实测**（musl LTP 跑批，`LOG=warn`）：
+  ```
+  slow clone: total   5540us (task  364us, aspace   2457us, proc 1553us, spawn 1165us)
+  slow clone: total   9299us (task   20us, aspace   9178us, proc   70us, spawn   30us)
+  slow clone: total  50747us (task   14us, aspace  50616us, proc   75us, spawn   40us)
+  ...
+  最大 aspace 片段: 107222us
+  ```
+  **几乎所有慢 fork 的时间都花在 `aspace` 这一段**，峰值 107ms —— 与 lmbench 里
+  `Process fork+exit = 100901us`、`Pipe latency = 99993us` 的量级完全吻合。
+- **`aspace` 段做了什么**（`clone.rs` → `mm/loader.rs::copy_from_kernel`）：
+  1. `aspace.try_clone()` —— 复制父进程的用户地址空间；
+  2. `copy_from_kernel(&mut aspace)` —— **把整个内核地址空间（`kspace.base()..+size()`）
+     的页表项复制进新进程的页表**（riscv64 上内核与用户共享同一套页表，靠高半区区分）。
+- **根因假设**：`copy_from` 看起来是**深拷贝**。内核触达的物理内存越多（direct map 的页表
+  条目越多），每次 fork 要复制的页表节点就越多 —— 于是"跑过大量用例 → fork 从 1.8ms 涨到 100ms"。
+  这解释了为什么：只有跑过大量用例后才退化、退化对 fork 类操作最明显、而对 `simple syscall` 几乎无影响。
+- **修复方向**：让内核映射在 fork 时**共享页表子树**（只复制顶层条目、指向同一批内核页表页），
+  而不是递归深拷贝；或至少把复制范围限制在实际使用的内核映射上。这需要改 `axmm`/页表游标，
+  是本次排查中最大的一个改动点，下一阶段处理。
+
+---
