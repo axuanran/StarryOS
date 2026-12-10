@@ -10,6 +10,12 @@
 extern crate alloc;
 extern crate axruntime;
 
+use core::sync::atomic::AtomicUsize;
+
+/// Lifecycle counters exposed through /proc/starry_stats.
+pub static FORK_COUNT: AtomicUsize = AtomicUsize::new(0);
+pub static EXIT_COUNT: AtomicUsize = AtomicUsize::new(0);
+
 #[macro_use]
 extern crate axlog;
 

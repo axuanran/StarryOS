@@ -43,6 +43,20 @@ impl Ord for Entry {
     }
 }
 
+use core::sync::atomic::{AtomicUsize, Ordering};
+
+static ALARM_SETS: AtomicUsize = AtomicUsize::new(0);
+static ALARM_POPS: AtomicUsize = AtomicUsize::new(0);
+
+/// (entries ever pushed, entries ever popped) -- lets us see whether the alarm
+/// queue leaks entries in a long run.
+pub fn alarm_stats() -> (usize, usize) {
+    (
+        ALARM_SETS.load(Ordering::Relaxed),
+        ALARM_POPS.load(Ordering::Relaxed),
+    )
+}
+
 lazy_static! {
     static ref ALARM_LIST: Mutex<BinaryHeap<Entry>> = Mutex::new(BinaryHeap::new());
     static ref EVENT_NEW_TIMER: Event = Event::new();
@@ -111,6 +125,7 @@ impl ITimer {
                 deadline,
                 task: Arc::downgrade(&current()),
             });
+            ALARM_SETS.fetch_add(1, Ordering::Relaxed);
             drop(guard);
             if should_wake {
                 EVENT_NEW_TIMER.notify(1);
@@ -250,6 +265,7 @@ async fn alarm_task() {
             }
             let mut guard = ALARM_LIST.lock();
             assert!(guard.pop().is_some_and(|it| it.deadline == entry_deadline));
+            ALARM_POPS.fetch_add(1, Ordering::Relaxed);
         } else {
             let deadline = entry.deadline;
             drop(guard);

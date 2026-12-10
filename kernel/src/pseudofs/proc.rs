@@ -376,12 +376,18 @@ fn builder(fs: Arc<SimpleFs>) -> DirMaker {
                 .iter()
                 .filter(|p| p.proc.is_zombie())
                 .count();
+            use core::sync::atomic::Ordering;
+            let (sets, pops) = crate::task::alarm_stats();
             Ok(format!(
-                "tasks: {}\nprocesses: {}\nzombies: {}\nalarms: {}\n",
+                "tasks: {}\nprocesses: {}\nzombies: {}\nalarms: {}\n\
+                 alarm_sets: {sets}\nalarm_pops: {pops}\n\
+                 forks: {}\nexits: {}\n",
                 crate::task::tasks().len(),
                 procs.len(),
                 zombies,
                 crate::task::alarm_count(),
+                crate::FORK_COUNT.load(Ordering::Relaxed),
+                crate::EXIT_COUNT.load(Ordering::Relaxed),
             ))
         }),
     );

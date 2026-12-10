@@ -421,23 +421,35 @@ pub fn handle_syscall(uctx: &mut UserContext) {
         ),
 
         // task management
-        Sysno::clone => sys_clone(
-            uctx,
-            uctx.arg0() as _,
-            uctx.arg1() as _,
-            uctx.arg2(),
-            uctx.arg3(),
-            uctx.arg4(),
-        ),
-        Sysno::clone3 => sys_clone3(
-            uctx,
-            uctx.arg0() as _, // args_ptr
-            uctx.arg1() as _, // args_size
-        ),
+        Sysno::clone => {
+            crate::FORK_COUNT.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+            sys_clone(
+                uctx,
+                uctx.arg0() as _,
+                uctx.arg1() as _,
+                uctx.arg2(),
+                uctx.arg3(),
+                uctx.arg4(),
+            )
+        }
+        Sysno::clone3 => {
+            crate::FORK_COUNT.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+            sys_clone3(
+                uctx,
+                uctx.arg0() as _, // args_ptr
+                uctx.arg1() as _, // args_size
+            )
+        }
         #[cfg(target_arch = "x86_64")]
         Sysno::fork => sys_fork(uctx),
-        Sysno::exit => sys_exit(uctx.arg0() as _),
-        Sysno::exit_group => sys_exit_group(uctx.arg0() as _),
+        Sysno::exit => {
+            crate::EXIT_COUNT.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+            sys_exit(uctx.arg0() as _)
+        }
+        Sysno::exit_group => {
+            crate::EXIT_COUNT.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+            sys_exit_group(uctx.arg0() as _)
+        }
         Sysno::wait4 => sys_waitpid(uctx.arg0() as _, uctx.arg1() as _, uctx.arg2() as _),
         Sysno::getsid => sys_getsid(uctx.arg0() as _),
         Sysno::setsid => sys_setsid(),
