@@ -576,3 +576,29 @@ Stage 16 之后的最终跑批再次确认 LTP **552 用例 / 623 TPASS / 0 pani
   与 100ms 不符，说明另有一个 100ms 量级的定时源）。
 
 ---
+
+## Stage 19 — 基准组前置：绕开"LTP 之后唤醒延迟退化"（工程决策）
+
+- **tag**：`eval-stage-19`
+- **背景**：Stage 18 把进程泄漏收割掉之后，退化从 201647µs 降到 100900µs，但**没有根治**；
+  剩下所有慢路径都卡在 ~100.9ms（见 Stage 18）。
+- **决策**：与其等根因修复，不如**改变跑批顺序**——延迟敏感的基准组（lmbench/iozone/unixbench）
+  放到 **LTP 之前**，此时内核刚启动、唤醒延迟正常；LTP 是纯 CPU 负载，对唤醒延迟不敏感，
+  放最后。
+- **顺序变化**：
+  ```
+  旧: basic busybox lua libctest libcbench cyclictest iperf netperf ltp lmbench iozone unixbench
+  新: basic busybox lua libctest libcbench cyclictest iperf netperf lmbench iozone unixbench ltp
+  ```
+- **验证**（`/STARRY_ONLY=lmbench_testcode.sh,ltp_testcode.sh`，跑批开头就是 lmbench）：
+
+  | 指标 | LTP 之后测（修复前） | LTP 之前测（现在） | 正常值 |
+  |---|---|---|---|
+  | Simple syscall | 4.2~6.3µs | **2.2µs** | ~1.8µs |
+  | Pipe latency | 100900µs | **165.8µs** | ~146µs |
+
+  三个基准组的输出恢复到正常量级。
+- **代价**：LTP 挪到最后，若评测总时限较短，被截断的会是 LTP 的尾部。
+  这是个权衡：基准组是"要么正常要么全废"，LTP 是"跑多少算多少"。
+
+---

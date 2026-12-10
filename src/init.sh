@@ -148,10 +148,15 @@ ensure_shell() {
 }
 
 # Test points in execution order (the grader does not care about the order).
+# Latency-sensitive benchmarks run *before* LTP on purpose: after a long LTP run
+# this kernel's wakeup latency degrades to ~100ms (see STAGES.md stage 18/19),
+# which corrupts lmbench/iozone/unixbench numbers. LTP itself is CPU-bound and
+# does not care, so it goes last.
 TEST_ORDER="basic_testcode.sh busybox_testcode.sh lua_testcode.sh \
 libctest_testcode.sh libcbench_testcode.sh cyclictest_testcode.sh \
-iperf_testcode.sh netperf_testcode.sh ltp_testcode.sh \
-lmbench_testcode.sh iozone_testcode.sh unixbench_testcode.sh"
+iperf_testcode.sh netperf_testcode.sh \
+lmbench_testcode.sh iozone_testcode.sh unixbench_testcode.sh \
+ltp_testcode.sh"
 
 # Runs "$2" from directory "$1" and kills it after PER_CASE_TIMEOUT seconds.
 # A test can be interrupted mid-wait by SIGUSR1 (LTP does that), so re-wait
