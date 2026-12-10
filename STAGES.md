@@ -898,3 +898,40 @@ Pipe latency: 99993.25 us     （正常 ~146us）
   以确认是不是"批量 SIGKILL 进程"这一步造成的内核状态劣化。
 
 ---
+
+## Stage 30 — 用周期性 fork 探针把退化窗口夹到 25 个用例之内
+
+- **tag**：`eval-stage-30`
+- **改动**（`src/init.sh`）：新增 `/STARRY_FORKPROBE`（每 25 个用例、以及 LTP 组收尾前后
+  各跑一次 `lmbench lat_proc fork`）与 `/STARRY_SHORTLTP`（缩短 LTP 预算便于研究收尾）。
+- **关键观测**（完整 musl LTP）：
+  ```
+  FORKPROBE-100: 2160us
+  FORKPROBE-125: 2042us
+  FORKPROBE-150: 1770us
+  FORKPROBE-175: 99845us     <-- 这里跳变
+  FORKPROBE-200: 101807us
+  ```
+  **退化发生在第 150~175 个用例之间**，一旦发生就持续（后续探针都是 100ms 级）。
+- **该窗口内的用例**：`cleanup_lvm.sh`、`clock_adjtime01-02`、`clock_getres01`、
+  `clock_gettime01-04`、`clock_nanosleep01-04`、`clock_settime01-03`、
+  `clone01-09`、`clone301-303`。
+- **逐个复现实验（全部失败）**：
+
+  | 实验 | 结果 |
+  |---|---|
+  | `clone01`（1000+ 子进程） | fork 1927→1974µs，无退化 |
+  | `clone02` | 1974→1842µs，无退化 |
+  | `clone03`…`clone09` 逐个 | 1742~1824µs，全部正常 |
+  | `clock_settime01` | 1757µs（且该 syscall 在本内核是 ENOSYS） |
+  | `clock_adjtime01/02`、`clock_nanosleep01-04` | 1748~1793µs，全部正常 |
+  | 累计 fork 到 **57600 次** | 仍然 1770µs —— 不是 fork 次数阈值 |
+  | 灌 300 MiB 内存 | 1766µs —— 不是内存占用 |
+
+- **附带发现**：`clock_settime` 在本内核是 **Unimplemented syscall**（ENOSYS），和 Stage 20 的
+  `settimeofday` 一致。
+- **当前结论**：退化由**这 25 个用例中的某个/某些组合**触发，但任何单个用例都无法独立复现；
+  且 `lat_proc fork` 的 100ms 会不会其实是"fork 之后 `waitpid` 的唤醒变慢"（`lat_pipe` 也同样慢），
+  这一点需要下次用一个"只 fork 不等待"的探针来区分。
+
+---

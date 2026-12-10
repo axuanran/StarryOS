@@ -45,6 +45,9 @@ PER_CASE_TIMEOUT=60
 # marker instead of being cut off by the grading time limit with no marker.
 LTP_CASE_LIMIT=400
 LTP_TICK_BUDGET=1500
+# Debug switch: shrink the LTP budget so the group teardown can be studied
+# without waiting the full ~20 minutes.
+[ -f /STARRY_SHORTLTP ] && LTP_TICK_BUDGET=600
 
 # The kernel panics (and the machine powers off) when the Rust heap is
 # exhausted, which loses every remaining test point. Stop the group early
@@ -212,6 +215,9 @@ run_ltp_group() {
         ran=$((ran + 1))
         if [ $((ran % 25)) -eq 0 ]; then
             echo "STATS-before cases=$ran $("$BB" cat /proc/starry_stats 2>/dev/null | "$BB" tr '\n' ' ')"
+            if [ -f /STARRY_FORKPROBE ]; then
+                echo "FORKPROBE-$ran: $(cd "$dir" && ./lmbench_all lat_proc -P 1 fork 2>&1 | tail -1)"
+            fi
             kill_stray_children
             echo "STATS-after  cases=$ran $("$BB" cat /proc/starry_stats 2>/dev/null | "$BB" tr '\n' ' ')"
         fi
@@ -229,6 +235,9 @@ run_ltp_group() {
     done
     : > "$stop_file"
     kill -9 "$ticker_pid" 2>/dev/null
+    if [ -f /STARRY_FORKPROBE ]; then
+        echo "FORKPROBE-group-end: $(cd "$dir" && ./lmbench_all lat_proc -P 1 fork 2>&1 | tail -1)"
+    fi
     echo ""
     echo "#### OS COMP TEST GROUP END ltp-$suffix ####"
 }
@@ -267,6 +276,9 @@ reap_orphans() {
     [ -n "$global_ticker_pid" ] && kill -9 "$global_ticker_pid" 2>/dev/null
     kill_stray_children
     wait 2>/dev/null
+    if [ -f /STARRY_FORKPROBE ]; then
+        echo "FORKPROBE-after-reap: $(cd /musl && ./lmbench_all lat_proc -P 1 fork 2>&1 | tail -1)"
+    fi
     ( while [ ! -f "$GLOBAL_TICK_STOP" ]; do "$BB" sleep 1; echo . >> "$GLOBAL_TICK_FILE"; done ) &
     global_ticker_pid=$!
 }
