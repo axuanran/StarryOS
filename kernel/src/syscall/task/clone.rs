@@ -182,6 +182,8 @@ impl CloneArgs {
         // needs its phases separated before anything can be fixed.
         let t0 = axhal::time::monotonic_time_nanos();
         let mut clone_aspace_ns = t0;
+        let mut clone_tryclone_ns = t0;
+        let mut clone_kcopy_ns = t0;
         let mut new_task = new_user_task(&curr.name(), new_uctx, set_child_tid);
         let t_task = axhal::time::monotonic_time_nanos();
 
@@ -208,7 +210,9 @@ impl CloneArgs {
             } else {
                 let mut aspace = old_proc_data.aspace.lock();
                 let aspace = aspace.try_clone()?;
+                clone_tryclone_ns = axhal::time::monotonic_time_nanos();
                 copy_from_kernel(&mut aspace.lock())?;
+                clone_kcopy_ns = axhal::time::monotonic_time_nanos();
                 aspace
             };
             clone_aspace_ns = axhal::time::monotonic_time_nanos();
@@ -286,10 +290,12 @@ impl CloneArgs {
         let t_end = axhal::time::monotonic_time_nanos();
         if t_end.saturating_sub(t0) > 5_000_000 {
             warn!(
-                "slow clone: total {}us (task {}us, aspace {}us, proc {}us, spawn {}us)",
+                "slow clone: total {}us (task {}us, aspace {}us [try_clone {}us, kcopy {}us], proc {}us, spawn {}us)",
                 (t_end - t0) / 1000,
                 (t_task - t0) / 1000,
                 clone_aspace_ns.saturating_sub(t_task) / 1000,
+                clone_tryclone_ns.saturating_sub(t_task) / 1000,
+                clone_kcopy_ns.saturating_sub(clone_tryclone_ns) / 1000,
                 (t_proc - clone_aspace_ns) / 1000,
                 (t_end - t_proc) / 1000,
             );

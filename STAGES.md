@@ -840,3 +840,33 @@ Pipe latency: 99993.25 us     （正常 ~146us）
   是本次排查中最大的一个改动点，下一阶段处理。
 
 ---
+
+## Stage 28 — 把 aspace 再拆两半：慢在 `try_clone`（用户地址空间复制）
+
+- **tag**：`eval-stage-28`
+- **改动**：`do_clone` 的分段计时再细分，`aspace` 拆成 `try_clone` 与 `kcopy`
+  （`copy_from_kernel`），并顺带在 `/proc/starry_stats` 里加上 `kspace_size`。
+- **实测**（musl LTP，`LOG=warn`）：
+  ```
+  slow clone: total 5625us (task 23us, aspace 5363us [try_clone 5332us, kcopy 26us], proc 181us, spawn 57us)
+  slow clone: total 6501us (task 23us, aspace 6337us [try_clone 6320us, kcopy 13us], proc 105us, spawn 35us)
+  slow clone: total 5657us (task 19us, aspace 5513us [try_clone 5496us, kcopy 14us], proc  90us, spawn 33us)
+  ```
+  **`copy_from_kernel` 只有 13~26µs，可以排除**；时间几乎全在 `try_clone`。
+- **`try_clone` 做什么**（`kernel/src/mm/aspace/mod.rs:348`）：
+  对新地址空间里**每一个内存区域**调用 `backend.clone_map(...)`，
+  再 `areas.map(new_area, &mut aspace.pt, false)` 把区域逐页映射进新页表 ——
+  开销与父进程**已映射的页数**成正比。
+- **另一个负结果**：怀疑"direct map 页表条目增长"，于是写了 `memfill` 程序灌 300 MiB 内存后测 fork：
+  ```
+  灌之前 Process fork+exit: 1810.05us
+  灌之后 Process fork+exit: 1765.75us      → 无变化
+  ```
+  单纯"用掉更多内存"不会让 fork 变慢，所以不是 direct map 条目的问题。
+- **`kspace_size` 恒定**（274877902848 = 256 GiB，从第 25 到第 100 个用例都不变），
+  内核地址空间大小没有增长。
+- **当前结论**：退化集中在 `AddrSpace::try_clone` 的**逐区域/逐页复制**上。
+  下一步要查的是：退化后父进程的"区域数 × 页数"是否变大，
+  以及 `areas.map()` 是否在退化状态下退化成 O(区域数 × 页数 × 常数) 的慢路径。
+
+---
