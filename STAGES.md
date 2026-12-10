@@ -461,3 +461,53 @@ Process fork+exit: 399810.0000 microseconds   （正常量级 ~1800）
   更像管道/唤醒路径在特定状态下的问题，留给后续排查。
 
 ---
+
+## 最终状态（Stage 16 之后）
+
+### 已验证的完整跑批（full9，Stage 14 内核）
+
+| 项 | 结果 |
+|---|---|
+| 测试点 | **24/24 全部执行并带 END 标记** |
+| 崩溃 | **0**（此前每轮都会因 clone3/无路由/OOM 中途关机） |
+| 总耗时 | 2702s（约 45 分钟） |
+| LTP | 548 用例、**622 TPASS**（两组都跑满预算） |
+| libctest | musl **217/217 Pass!**、glibc 172 Pass! |
+| 其它组 | basic/busybox/lua/libcbench/cyclictest/iozone/unixbench/iperf/netperf 均产出结果并闭合 |
+
+Stage 16 之后的最终跑批再次确认 LTP **552 用例 / 623 TPASS / 0 panic**，
+但基准组（lmbench/iozone/unixbench）因为下述遗留问题跑得很慢，未在全局预算内跑完。
+
+### 已知遗留（未解决）
+
+1. **LTP 之后基准组严重变慢**：`Simple syscall` 约 3.5 倍慢，但 `Pipe latency` 约 1300 倍慢
+   （201647µs vs 正常 146µs），`Signal handler overhead` 1102µs vs 12µs。
+   已验证不是简单的"进程残留"（在测试点之间做收割后依旧），更像是调度/唤醒路径在
+   大量进程退出后的退化。影响 lmbench/iozone/unixbench 三个测量型组的表现。
+2. **`/proc/<pid>/stat` 的 ppid 语义**：实测子进程看到的是父进程的 **tid（24）**，
+   而不是父进程 pid；Linux 语义要求是 pid。这会影响任何依赖 ppid 的测试/工具。
+3. **libctest-glibc 45 个失败**：libc/环境层差异（缺 UTF-8 locale、缺 libgcc_s.so.1、
+   glibc 版本对 sscanf/strtol 边界行为不同），非内核缺陷。
+4. **LTP 覆盖率**：全量 2822 用例/组，当前预算下覆盖约 300~600 个；继续加大预算会线性增加总时长。
+
+### 阶段索引
+
+| tag | 主题 |
+|---|---|
+| eval-stage-0 | 评测 harness 调试开关（/STARRY_ONLY、/STARRY_DEBUG） |
+| eval-stage-1 | LTP 可执行：musl loader、SIGUSR1 保护、前台执行 |
+| eval-stage-2 | LTP 单用例超时与整组收敛 |
+| eval-stage-3 | 组尾标记全部闭合 + LTP 墙钟预算 |
+| eval-stage-4 | 软浮点 musl loader（libctest 217/217） |
+| eval-stage-5 | 标准系统文件（/etc/passwd、/boot/config） |
+| eval-stage-6 | 跑批顺序调整 + 全局预算 |
+| eval-stage-7 | wait4 优先报告子进程状态（LTP TPASS 翻倍） |
+| eval-stage-8 | LTP 计时器停止/截断修复 |
+| eval-stage-9 | 预算单位修正 |
+| eval-stage-10 | /proc/sys/kernel 标准节点 |
+| eval-stage-11 | 加宽 LTP 窗口 |
+| eval-stage-12 | clone3 越界 panic 修复 |
+| eval-stage-13 | 无路由 connect 不再 panic |
+| eval-stage-14 | 内核堆用量守门 |
+| eval-stage-15 | 分组并行提速（/STARRY_DIRS） |
+| eval-stage-16 | 回退组内孤儿扫描（覆盖率回归） |
