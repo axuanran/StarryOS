@@ -769,3 +769,27 @@ Stage 16 之后的最终跑批再次确认 LTP **552 用例 / 623 TPASS / 0 pani
 
 **因此下一步必须先做 OOM 处理**（至少让 `crash*` 这类用例能被安全地杀掉/隔离），
 否则性能退化的复测没有可靠的实验平台。
+
+## Stage 26 — 超大 `mmap` 请求直接拒绝（修掉"内存耗尽拖死整机"）
+
+- **tag**：`eval-stage-26`
+- **背景**：Stage 20/25 都证明了内存耗尽会让内核进入不可恢复状态：LTP 的 `crash02`
+  在 1 GiB 机器上申请 1 GiB，结果是无辜进程（含 init）接连缺页失败、最终关机；
+  而 `mmap` 是惰性的，申请时成功、真正访问时才逐页分配，于是失败发生在内核的缺页/分配路径深处。
+- **改动**（`kernel/src/syscall/mm/mmap.rs`）：`sys_mmap` 在入口做准入检查——
+  如果请求长度超过**当前可用内存的 2 倍**，直接返回 `ENOMEM` 并打日志。
+  保留 2 倍冗余是为了不破坏正常的"预留大地址空间、只稀疏访问"的用法
+  （决赛 BuildStorm 要在 8 GiB 机器上跑 Rust 工具链，那种正常预留不会被拦）。
+- **验证**（1 GiB 机器，`/oomtest` 程序）：
+  ```
+  malloc(1G) = 0
+  ENOMEM (graceful)
+  mmap of 536870932 bytes refused: only 3171584 bytes available
+  malloc(512M) = 0
+  STILL_ALIVE
+  SHELL_ALIVE
+  ```
+  修复前：同样的访问会让内核打印 `Failed to populate pages ... Out of memory` 并在 22 秒时关机。
+- **意义**：这是让"整组 LTP 跑完"变得可靠的前提——之前所有性能实验都可能被 `crash02` 打断。
+
+---

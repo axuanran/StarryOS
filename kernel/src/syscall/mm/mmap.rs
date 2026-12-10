@@ -99,6 +99,21 @@ pub fn sys_mmap(
         return Err(AxError::InvalidInput);
     }
 
+    // Address space is mapped lazily, but a request far beyond what the machine
+    // can ever provide must be refused up front: letting it through means the
+    // pages fault in later and the kernel runs out of memory while the faulting
+    // task is deep inside the allocator, which wedges the whole system (LTP's
+    // crash02 maps a gigabyte on a machine with one). Allow some overcommit --
+    // mapping twice what is currently free is fine -- but not absurd sizes.
+    let available = axalloc::global_allocator().available_bytes();
+    if length > available.saturating_mul(2) {
+        warn!(
+            "mmap of {} bytes refused: only {} bytes available",
+            length, available
+        );
+        return Err(AxError::NoMemory);
+    }
+
     let curr = current();
     let mut aspace = curr.as_thread().proc_data.aspace.lock();
     let permission_flags = MmapProt::from_bits_truncate(prot);
