@@ -602,3 +602,31 @@ Stage 16 之后的最终跑批再次确认 LTP **552 用例 / 623 TPASS / 0 pani
   这是个权衡：基准组是"要么正常要么全废"，LTP 是"跑多少算多少"。
 
 ---
+
+## Stage 20 — 性能退化定位（阶段三：排除时钟跳变，发现 OOM 无杀手）
+
+- **tag**：`eval-stage-20`
+- **实验 1：时钟跳变假设（排除）**
+  写了最小程序调用 `settimeofday(now - 3600)`，结果返回 `ENOSYS (38)` ——
+  这个内核根本没实现改系统时间，因此"LTP 改时钟导致定时器错位"的假设**不成立**。
+- **实验 2：实测 tick 频率**
+  在**空载**系统上用 `/proc/interrupts` 计数：10 秒内中断从 1553 → 2557，
+  即 **100 tick/s = 10ms 周期**，与 `TICKS_PER_SEC=100` 一致（正常）。
+- **实验 3：跑到退化点再测（被 OOM 打断）**
+  用 `/STARRY_ONLY=ltp + /STARRY_NOPOWEROFF` 单跑 musl LTP，跑到第 221 个用例
+  （字母序正好是 `crash01`/`crash02`）时内核 panic：
+  ```
+  panicked at alloc/src/alloc.rs:553:
+  memory allocation of 1032993507 bytes failed
+  ```
+  LTP 的 `crash02` 故意申请 1 GiB。单独用复现程序验证：`malloc(1G)` 会成功返回地址，
+  但访问时内核打印 `Failed to populate pages ... Out of memory`，随后
+  **整机在 22 秒时关机**（无辜进程连同 init 一起死掉，init 退出 → 内核关机）。
+- **结论**：这个内核**没有 OOM killer**——内存耗尽时不挑选受害者，谁缺页谁死，
+  很容易连 init 一起带走。这既解释了 LTP 长跑后偶发的整机关机，也是 Stage 14
+  堆守门存在的理由（守门只能挡住 Rust 堆，挡不住用户态大块 mmap）。
+- **本次尝试未保留**：给内核加 `#[alloc_error_handler]`（分配失败只杀当前任务）。
+  实测 `malloc(1G)` 走的是缺页路径，根本不经过 Rust 堆分配，改动没有覆盖到目标场景，
+  且 `axtask::exit()` 在分配失败上下文中是否安全未经验证，因此**已回退**，不留未验证的风险改动。
+
+---
