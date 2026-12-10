@@ -351,8 +351,17 @@ impl AddrSpace {
 
         let mut guard = new_aspace.lock();
 
+        // Rate-limited diagnostics: how many areas and pages does the copy touch?
+        // This is what separates "the address space got bigger" from "mapping a
+        // page got slower" in the post-LTP fork regression (see STAGES.md).
+        let t0 = axhal::time::monotonic_time_nanos();
+        let mut area_count = 0usize;
+        let mut page_count = 0usize;
+
         let mut self_modify = self.pt.cursor();
         for area in self.areas.iter() {
+            area_count += 1;
+            page_count += area.size() / 4096;
             let new_backend = area.backend().clone_map(
                 area.va_range(),
                 area.flags(),
@@ -364,6 +373,22 @@ impl AddrSpace {
             let new_area = MemoryArea::new(area.start(), area.size(), area.flags(), new_backend);
             let aspace = guard.deref_mut();
             aspace.areas.map(new_area, &mut aspace.pt, false)?;
+        }
+        let dt = axhal::time::monotonic_time_nanos().saturating_sub(t0);
+        {
+            use core::sync::atomic::{AtomicU64, Ordering};
+            static LAST_LOG: AtomicU64 = AtomicU64::new(0);
+            let now = axhal::time::monotonic_time_nanos();
+            let last = LAST_LOG.load(Ordering::Relaxed);
+            if now.saturating_sub(last) > 1_000_000_000 {
+                LAST_LOG.store(now, Ordering::Relaxed);
+                warn!(
+                    "try_clone: {} areas, {} pages, {}us",
+                    area_count,
+                    page_count,
+                    dt / 1000
+                );
+            }
         }
         drop(guard);
 
