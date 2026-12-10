@@ -349,6 +349,13 @@ run_tests() {
 
     : > "$GLOBAL_TICK_STOP"
     kill -9 "$global_ticker_pid" 2>/dev/null
+    if [ -f /STARRY_NOPOWEROFF ]; then
+        echo ""
+        echo "STARRY_NOPOWEROFF: keeping the machine up for inspection"
+        ensure_shell
+        sh --login
+        return
+    fi
     echo ""
     echo "===== all test points finished, powering off ====="
     [ -n "$BB" ] && "$BB" sync 2>/dev/null
