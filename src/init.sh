@@ -206,7 +206,6 @@ run_ltp_group() {
         fi
         ran=$((ran + 1))
         if [ $((ran % 10)) -eq 0 ]; then
-            kill_stray_children
             heap=$("$BB" sed -n 's/.*RustHeap: \([0-9]*\).*/\1/p' /proc/meminfo2 2>/dev/null)
             if [ -n "$heap" ] && [ "$heap" -gt "$LTP_HEAP_LIMIT" ]; then
                 echo "LTP: kernel heap at ${heap} bytes, closing the group before it is exhausted"
