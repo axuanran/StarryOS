@@ -9,6 +9,8 @@ use core::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 
 use axtask::current;
 
+use super::AsThread;
+
 use super::do_exit;
 
 /// Up to this many case deadlines may be armed at once: the runner sweeps leftover
@@ -81,7 +83,20 @@ pub fn check() {
         static LAST_WARN: AtomicU64 = AtomicU64::new(0);
         if now.saturating_sub(LAST_WARN.load(Ordering::Relaxed)) > 5_000_000_000 {
             LAST_WARN.store(now, Ordering::Relaxed);
-            warn!("case deadline: pid {pid} exceeded its deadline");
+            // Report what the target is actually doing: this is what decides
+            // whether the deadline can ever reach it (STAGES.md 69-70).
+            for tid in data.proc.threads() {
+                if let Ok(task) = super::get_task(tid) {
+                    let pending_exit = task
+                        .try_as_thread()
+                        .map(|t| t.pending_exit())
+                        .unwrap_or(false);
+                    warn!(
+                        "case deadline: pid {pid} tid {tid} state={:?} pending_exit={pending_exit}",
+                        task.state()
+                    );
+                }
+            }
         }
         let _ = &data;
         for p in super::processes() {

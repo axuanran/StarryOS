@@ -1860,3 +1860,27 @@ Pipe latency: 99993.25 us     （正常 ~146us）
   ①对分数无影响 ②已在隔离环境中证明机制可用 ③后续需要的内核级跟踪成本远高于其价值。
 
 ---
+
+## Stage 71 — **最后一层证据**：超时目标处于 `Blocked` 状态，永远走不到退出检查点
+
+- **tag**：`eval-stage-71`
+- **改动**：超时触发时，除了打日志，还打印目标进程每个线程的
+  **任务状态**与 `pending_exit`（`case_deadline::check`）。
+- **实测**（musl LTP）：
+  ```
+  case deadline: pid  800 tid  800 state=Blocked pending_exit=false
+  case deadline: pid  991 tid  991 state=Blocked pending_exit=false
+  case deadline: pid 4835 tid 4835 state=Blocked pending_exit=false
+  ```
+- **这就把最后一块拼图补上了**：
+  - 我们的退出机制（`exit_if_expired`）只在**用户循环**里执行，而阻塞在内核中的任务
+    **永远不会返回用户循环**，所以这个机制对它无效；
+  - 我们同时投递的 SIGKILL 本应唤醒它（`send_signal_to_thread` → `task.interrupt()`），
+    但这些**被阻塞的任务没有对信号做出反应**——说明它们阻塞的等待点不检查信号
+    （很可能是某个不响应信号的内部等待）。
+- **可执行的修法（下一步）**：在超时触发时**直接把目标线程从调度器摘除**，
+  而不是等它自己退出——即调用 `axtask` 的强制终止路径（把状态置为 Exited 并从运行队列移除），
+  这是唯一能覆盖"阻塞在内核里"的形态。
+- **对评测的影响：零**（基准组在 LTP 之前）。
+
+---
