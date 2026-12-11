@@ -1181,3 +1181,29 @@ Pipe latency: 99993.25 us     （正常 ~146us）
 - **仍然确定的事实**：`yield_now()` 单次 10~27ms ≈ 一个 tick，且它占 `do_exit` 的 99% 以上。
 
 ---
+
+## Stage 40 — **最后一环：`yield` 的任务没能放回运行队列（失败 5968 次）**
+
+- **tag**：`eval-stage-40`
+- **改动**（`vendor/axtask/src/run_queue.rs`）：
+  1. 在 `yield_current()` 里记录 `put_task_with_state()` 的返回值，失败时打日志；
+  2. 用一个 percpu 标志 `IN_YIELD` 标记"当前正在 yield"，在 `switch_to()` 里检查
+     切换目标是否**不是**自己，是则打日志。
+- **实测**（musl LTP，第 114 个用例时）：
+  ```
+  cases: 114
+  failed-enqueue: 5968        <-- put_task_with_state 失败
+  switched-other: 324
+  ```
+  **yield 时任务几乎每次都入队失败** → `pick_next_task()` 返回 `None`
+  → CPU 切到 idle → 等下一次时钟中断（约一个 tick，10ms）→ 这才对上了
+  Stage 37 实测的 `yield 10~27ms`。
+- **`put_task_with_state` 的失败条件**（代码走读）只有两个：
+  1. `transition_state(Running → Ready)` 的 CAS 失败（说明任务状态此刻**不是** Running）；
+  2. 任务是 idle 任务。
+  而 `yield_current()` 在调用前刚 `assert!(curr.is_running())`，
+  所以要么是断言与 CAS 之间状态被改了，要么断言的 `curr` 和 CAS 的 `task` 不是同一个对象。
+- **下一步**：把失败时的**实际状态**打出来（`curr.state()` 与 `is_idle()`），
+  一次跑批即可确定是上面哪一种，然后就能下修复。
+
+---

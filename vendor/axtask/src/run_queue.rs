@@ -34,6 +34,9 @@ macro_rules! percpu_static {
 }
 
 percpu_static! {
+    /// Set while a task is inside yield_current(), so switch_to() can report
+    /// whether the yield actually came back to the same task.
+    IN_YIELD: bool = false,
     RUN_QUEUE: LazyInit<AxRunQueue> = LazyInit::new(),
     EXITED_TASKS: VecDeque<AxTaskRef> = VecDeque::new(),
     WAIT_FOR_EXIT: AtomicWaker = AtomicWaker::new(),
@@ -288,9 +291,13 @@ impl<G: BaseGuard> CurrentRunQueueRef<'_, G> {
         trace!("task yield: {}", curr.id_name());
         assert!(curr.is_running());
 
-        self.inner
+        let queued = self
+            .inner
             .put_task_with_state(curr.clone(), TaskState::Running, false);
-
+        if !queued {
+            warn!("yield: put_task_with_state failed for {}", curr.id_name());
+        }
+        unsafe { IN_YIELD.write_current_raw(true) };
         self.inner.resched();
     }
 
@@ -529,6 +536,22 @@ impl AxRunQueue {
             prev_task.id_name(),
             next_task.id_name()
         );
+        if unsafe { IN_YIELD.read_current_raw() } {
+            if !prev_task.ptr_eq(&next_task) {
+                use core::sync::atomic::{AtomicU64, Ordering};
+                static LAST: AtomicU64 = AtomicU64::new(0);
+                let now = axhal::time::monotonic_time_nanos();
+                if now.saturating_sub(LAST.load(Ordering::Relaxed)) > 1_000_000_000 {
+                    LAST.store(now, Ordering::Relaxed);
+                    warn!(
+                        "yield switched to a different task: {} -> {}",
+                        prev_task.id_name(),
+                        next_task.id_name()
+                    );
+                }
+            }
+            unsafe { IN_YIELD.write_current_raw(false) };
+        }
         #[cfg(feature = "preempt")]
         next_task.set_preempt_pending(false);
         next_task.set_state(TaskState::Running);
