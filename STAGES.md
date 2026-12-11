@@ -1725,3 +1725,32 @@ Pipe latency: 99993.25 us     （正常 ~146us）
 - **对评测的影响**：为零——基准组在 LTP **之前**运行（Stage 19），不受这两个残留影响。
 
 ---
+
+## Stage 64 — **多目标内核截止时间**：多个孤儿空转进程可以同时清除了
+
+- **tag**：`eval-stage-64`
+- **先做的关键隔离实验**：
+  1. 确认**孤儿空转进程可以被内核截止时间清掉**——让 `hangpar` 的父进程被 `kill -9` 杀掉，
+     留下空转子进程 28，对它 arm 2 秒：
+     ```
+     case deadline: pid 28 exceeded its deadline
+     （之后 /proc/28/stat 已读不到）
+     ```
+  2. 因此 Stage 63 里残留没被清掉的原因不是"孤儿清不掉"，而是**截止时间只有一个槽位**：
+     `sweep_with_deadlines` 逐个 arm 时，后一个会覆盖前一个。
+- **改动**（`kernel/src/task/case_deadline.rs`）：把单目标改成**多目标**——
+  `TARGET_PIDS[8]` + `TARGET_DEADLINES[8]`，`arm()` 追加（同一 pid 则刷新截止时间），
+  `check()` 遍历所有槽位，目标消失后自动释放槽位；`KILL_TIDS` 扩到 16 个并累积。
+  `status()` 改为返回"已武装目标数 + 最小剩余毫秒"。
+- **验证**（两个孤儿同时 arm）：
+  ```
+  ORPHANS=28,30
+  STATUS=[1 1890]
+  case deadline: pid 30 exceeded its deadline
+  28 GONE
+  30 GONE
+  ```
+  **两个孤儿都被清除。**
+- **仍待验证**：完整 LTP 跑完后 `/proc` 里是否彻底没有 R 残留、`lat_pipe` 是否回到 ~146µs。
+
+---
