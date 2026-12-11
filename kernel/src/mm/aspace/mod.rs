@@ -420,10 +420,21 @@ impl Drop for AddrSpace {
         // shows up as a slow `waitpid` in the parent (see STAGES.md).
         let t0 = axhal::time::monotonic_time_nanos();
         let areas = self.areas.iter().count();
+        let pages: usize = self
+            .areas
+            .iter()
+            .map(|a| a.size() / 4096)
+            .sum();
         self.clear();
         let dt = axhal::time::monotonic_time_nanos().saturating_sub(t0);
         if dt > 5_000_000 {
-            warn!("aspace drop: {} areas, {}us", areas, dt / 1000);
+            warn!(
+                "aspace drop: {} areas, {} pages, {}us ({}us/page)",
+                areas,
+                pages,
+                dt / 1000,
+                dt / 1000 / pages.max(1) as u64
+            );
         }
     }
 }
