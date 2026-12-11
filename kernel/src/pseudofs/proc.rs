@@ -405,6 +405,7 @@ fn builder(fs: Arc<SimpleFs>) -> DirMaker {
                 "tasks: {}\nprocesses: {}\nzombies: {}\nalarms: {}\n\
                  alarm_sets: {sets}\nalarm_pops: {pops}\n\
                  forks: {}\nexits: {}\nkspace_size: {kspace_size}\n\
+\
                  frame_alloc_us: {}\nframe_alloc_n: {alloc_n}\n\
                  frame_dealloc_us: {}\nframe_dealloc_n: {dealloc_n}\n",
                 crate::task::tasks().len(),
