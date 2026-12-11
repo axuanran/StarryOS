@@ -69,6 +69,7 @@ pub fn new_user_task(name: &str, mut uctx: UserContext, set_child_tid: usize) ->
                 if !unblock_next_signal() {
                     while check_signals(thr, &mut uctx, None) {}
                 }
+                super::case_deadline::exit_if_expired();
 
                 set_timer_state(&curr, TimerState::User);
                 curr.clear_interrupt();

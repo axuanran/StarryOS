@@ -28,6 +28,7 @@ use starry_signal::{
 };
 
 pub use self::{futex::*, ops::*, resources::*, signal::*, stat::*, timer::*, user::*};
+pub mod case_deadline;
 use crate::mm::AddrSpace;
 
 ///  A wrapper type that assumes the inner type is `Sync`.

@@ -1511,3 +1511,35 @@ Pipe latency: 99993.25 us     （正常 ~146us）
 - **本轮没有产生代码改动**（实验被卡死打断），结论已记录。
 
 ---
+
+## Stage 55 — **内核侧用例超时**：SIGKILL 杀不掉的用例，现在能杀了
+
+- **tag**：`eval-stage-55`
+- **背景**：Stage 54 证明任何挂住的用例都会进入"信号无法终止"的状态，
+  曾让 LTP 组卡死一小时以上。既然信号这条路不通，就由内核直接终止任务。
+- **实现**：
+  1. 新增 `kernel/src/task/case_deadline.rs`：`arm(pid, ms)` 设定截止时间，
+     定时器每秒检查，到点后**同时**做两件事：
+     - 记下要退出的 tid（`KILL_TID`）；
+     - 给该进程的每个线程投递 SIGKILL（用于把**阻塞在系统调用里**的任务唤醒）。
+  2. 新增**可写**的 procfs 文件 `/proc/starry_case`（用 `RwFile`）：
+     写入 `"<pid> <毫秒>"` 设定截止时间，写 `"0 0"` 取消；读回 `"pid 剩余毫秒"`。
+  3. 用户任务循环每次陷阱返回后调用 `exit_if_expired()`：
+     若当前任务正是超时目标，就在**任务上下文**里 `do_exit(137)`（而不是中断上下文，
+     Stage 46 已证明中断上下文里的 `do_exit` 不生效）。
+  4. `run_bounded` 改用内核截止时间：用例后台执行、把 `$!` 和 `PER_CASE_TIMEOUT`
+     写进 `/proc/starry_case`，不再依赖 `timeout` 的 SIGTERM。
+- **验证（两种卡死各一例）**：
+  ```
+  # 纯用户态死循环（while(1)，无 syscall、无缺页）
+  case deadline: pid 26 (tid 26) exceeded its deadline
+  DEAD
+
+  # 阻塞在系统调用里的任务（sleep 60）
+  case deadline: pid 27 (tid 27) exceeded its deadline
+  BLOCK_DEAD
+  ```
+  **两种以前 `kill -9` 都杀不掉的情况，现在都能被内核终止。**
+- **意义**：这直接消除"评测时整组 LTP 卡死"的风险——比性能退化更严重的那个问题。
+
+---

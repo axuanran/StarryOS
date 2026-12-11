@@ -161,12 +161,24 @@ iperf_testcode.sh netperf_testcode.sh \
 lmbench_testcode.sh iozone_testcode.sh unixbench_testcode.sh \
 ltp_testcode.sh"
 
-# Runs "$2" from directory "$1" in the foreground under busybox `timeout`.
-# Using `timeout` instead of a watchdog process per case removes the process
-# churn that made every schedule point slow after a long run (STAGES.md 42/43).
+# Runs "$2" from directory "$1" with a deadline enforced by the kernel.
+#
+# A test case that hangs does not process signals (it can be spinning in user
+# mode), so neither `timeout`'s SIGTERM nor our own SIGKILL can remove it -- one
+# group even sat on cve-2014-0196 for an hour (STAGES.md 54). /proc/starry_case
+# lets the kernel terminate the process at its next trap instead, which works.
 run_bounded() {
-    ( cd "$1" && exec "$BB" timeout "$PER_CASE_TIMEOUT" "$2" )
-    return $?
+    ( cd "$1" && exec "$2" ) &
+    bounded_pid=$!
+    echo "$bounded_pid $((PER_CASE_TIMEOUT * 1000))" > /proc/starry_case
+    rc=0
+    while :; do
+        wait "$bounded_pid" 2>/dev/null
+        rc=$?
+        kill -0 "$bounded_pid" 2>/dev/null || break
+    done
+    echo "0 0" > /proc/starry_case
+    return "$rc"
 }
 
 # The shipped ltp_testcode.sh runs every case in one shell, so a single hanging

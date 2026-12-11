@@ -369,6 +369,26 @@ fn builder(fs: Arc<SimpleFs>) -> DirMaker {
         SimpleFile::new_regular(fs.clone(), || Ok(DUMMY_MEMINFO)),
     );
     root.add(
+        "starry_case",
+        SimpleFile::new_regular(
+            fs.clone(),
+            RwFile::new(|op: SimpleFileOperation| match op {
+                SimpleFileOperation::Read => {
+                    let (pid, left) = crate::task::case_deadline::status();
+                    Ok(Some(format!("{pid} {left}\n")))
+                }
+                SimpleFileOperation::Write(data) => {
+                    let text = core::str::from_utf8(data).unwrap_or("");
+                    let mut it = text.split_whitespace();
+                    let pid: i32 = it.next().and_then(|v| v.parse().ok()).unwrap_or(0);
+                    let ms: u64 = it.next().and_then(|v| v.parse().ok()).unwrap_or(0);
+                    crate::task::case_deadline::arm(pid, ms);
+                    Ok(None::<String>)
+                }
+            }),
+        ),
+    );
+    root.add(
         "starry_stats",
         SimpleFile::new_regular(fs.clone(), || {
             let procs = crate::task::processes();
