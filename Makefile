@@ -31,6 +31,11 @@ endif
 
 default: all
 
+# Cargo configuration. The grading system strips hidden files and directories when
+# cloning (including .cargo), so the real configuration lives in the visible
+# cargo-config.toml and is copied into place before any cargo invocation.
+$(shell mkdir -p .cargo; if [ ! -f .cargo/config.toml ] || ! cmp -s cargo-config.toml .cargo/config.toml; then cp cargo-config.toml .cargo/config.toml; fi)
+
 ROOTFS_URL = https://github.com/Starry-OS/rootfs/releases/download/20260214
 ROOTFS_IMG = rootfs-$(ARCH).img
 

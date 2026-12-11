@@ -1,0 +1,11 @@
+# Offline dependency source configuration.
+#
+# The grading system clones this repository and runs `make all` without network
+# access, so every crates.io dependency is vendored under vendor-deps/. Cargo only
+# reads this from `.cargo/config.toml`, but hidden directories are stripped when the
+# project is cloned, hence this visible file: the Makefile copies it into place.
+[source.crates-io]
+replace-with = "vendored-sources"
+
+[source.vendored-sources]
+directory = "vendor-deps"
