@@ -166,7 +166,20 @@ pub fn sys_close_range(first: u32, last: u32, flags: u32) -> AxResult<isize> {
     if flags.contains(CloseRangeFlags::UNSHARE) {
         // TODO: optimize
         let curr = current();
-        let mut scope = curr.as_thread().proc_data.scope.write();
+        // Bounded like the table lock below: an unbounded spin here wedges the
+        // machine with no way out (STAGES.md 74-84).
+        let mut waited = 0u32;
+        let mut scope = loop {
+            if let Some(guard) = curr.as_thread().proc_data.scope.try_write() {
+                break guard;
+            }
+            waited += 1;
+            if waited > 20_000_000 {
+                warn!("sys_close_range: scope write lock unavailable, returning EBUSY");
+                return Err(AxError::ResourceBusy);
+            }
+            core::hint::spin_loop();
+        };
         let mut guard = FD_TABLE.scope_mut(&mut scope);
         // Give this scope a private copy of the table it had before. The write
         // guard must go to the *new* table: locking `old_files` for writing and

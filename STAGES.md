@@ -2226,3 +2226,17 @@ docker run --rm -v /tmp/any-name:/wb <image> bash -lc '
   但它不是这个卡死的解药。
 
 ---
+
+## Stage 85 — `scope` 锁也改为有界获取：`close_range` 路径不再有无限自旋
+
+- **tag**：`eval-stage-85`
+- **背景**：Stage 84 发现卡死时**连 tick 都不发生**，所以所有基于 tick 的看门狗都无效；
+  唯一出路是消除无界自旋。
+- **改动**（`kernel/src/syscall/fs/fd_ops.rs`）：`CLOSE_RANGE_UNSHARE` 分支里的
+  `proc_data.scope.write()` 改为 **try_write + 有界重试**（2000 万次），
+  失败返回 `EBUSY` 并打日志——与 Stage 82 对 `FD_TABLE` 的处理一致。
+- **效果**：`sys_close_range` 的两处锁获取（scope、FD_TABLE）现在都是**有界**的，
+  这条路径不会再无限自旋。
+- **待验证**：完整跑批是否还会卡在 `cve-2014-0196`（如果还卡，说明卡点在别的 syscall）。
+
+---
