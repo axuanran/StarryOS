@@ -37,6 +37,9 @@ percpu_static! {
     /// Set while a task is inside yield_current(), so switch_to() can report
     /// whether the yield actually came back to the same task.
     IN_YIELD: bool = false,
+    /// Set when the reschedule triggered by a yield ended up with an empty run
+    /// queue (i.e. the CPU went to the idle task).
+    YIELD_WENT_IDLE: bool = false,
     RUN_QUEUE: LazyInit<AxRunQueue> = LazyInit::new(),
     EXITED_TASKS: VecDeque<AxTaskRef> = VecDeque::new(),
     WAIT_FOR_EXIT: AtomicWaker = AtomicWaker::new(),
@@ -309,8 +312,24 @@ impl<G: BaseGuard> CurrentRunQueueRef<'_, G> {
                 );
             }
         }
-        unsafe { IN_YIELD.write_current_raw(true) };
+        unsafe {
+            IN_YIELD.write_current_raw(true);
+            YIELD_WENT_IDLE.write_current_raw(false);
+        }
+        let t0 = axhal::time::monotonic_time_nanos();
         self.inner.resched();
+        let dt = axhal::time::monotonic_time_nanos().saturating_sub(t0);
+        let went_idle = unsafe { YIELD_WENT_IDLE.read_current_raw() };
+        unsafe { IN_YIELD.write_current_raw(false) };
+        if dt > 1_000_000 {
+            use core::sync::atomic::{AtomicU64, Ordering};
+            static LAST: AtomicU64 = AtomicU64::new(0);
+            let now = axhal::time::monotonic_time_nanos();
+            if now.saturating_sub(LAST.load(Ordering::Relaxed)) > 1_000_000_000 {
+                LAST.store(now, Ordering::Relaxed);
+                warn!("yield slow: {}us (went_idle={})", dt / 1000, went_idle);
+            }
+        }
     }
 
     /// Migrate the current task to a new run queue matching its CPU affinity and reschedule.
@@ -511,6 +530,9 @@ impl AxRunQueue {
     /// Pick the next task to run and switch to it.
     fn resched(&mut self) {
         let picked = self.scheduler.lock().pick_next_task();
+        if picked.is_none() && unsafe { IN_YIELD.read_current_raw() } {
+            unsafe { YIELD_WENT_IDLE.write_current_raw(true) };
+        }
         if picked.is_none() {
             // Rate-limited: the run queue was empty here, which sends the CPU to
             // the idle task until the next timer tick.

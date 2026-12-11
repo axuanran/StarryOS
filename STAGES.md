@@ -1229,3 +1229,33 @@ Pipe latency: 99993.25 us     （正常 ~146us）
   已排除"idle 任务入队失败"这个解释。
 
 ---
+
+## Stage 42 — 又反转：yield 慢**不是**因为进 idle，而是因为**别的任务在跑**
+
+- **tag**：`eval-stage-42`
+- **改动**（`vendor/axtask/src/run_queue.rs`）：
+  在 `yield_current()` 前后记录耗时，并用 percpu 标志记录这次 yield 的 resched
+  是否因为运行队列为空而切到了 idle；两者一起打印：
+  `yield slow: <耗时>us (went_idle=<bool>)`。
+- **实测**（musl LTP，第 114 个用例时）：
+  ```
+  yield slow: 20805us (went_idle=false)
+  yield slow: 15844us (went_idle=false)
+  yield slow: 17725us (went_idle=false)
+  yield slow: 1636us (went_idle=false)
+  ```
+  **耗时 15~20ms，但 `went_idle=false`** —— 说明 `pick_next_task()` **返回了别的就绪任务**，
+  时间片给了别人，我们等它跑完（或下一个时间片）才被调度回来。
+- **因此"进 idle 等一个 tick"的解释也不成立**（Stage 39/40/41 的思路全部作废）。
+- **新的、也是最合理的解释**：
+  **退化态下有若干个"就绪但不该跑"的任务在运行队列里**。每次 yield 都要把 CPU 让给它们，
+  每个这样的任务吃掉一个时间片（10ms 量级），于是：
+  - `yield` 一次 15~20ms；
+  - `waitpid` 里有多次调度点 → 累计约 100ms；
+  - `pipe` 往返 2 次调度 → 100ms；
+  - 而 `simple syscall` 不涉及调度 → 几乎不受影响。
+  这与 `/proc/starry_stats` 里退化后 `tasks/processes ≈ 10` 完全吻合。
+- **下一步**：在 `pick_next_task()` 返回"非当前任务"时**打印该任务的名字与状态**，
+  确认这些抢 CPU 的任务到底是什么（残留的用例进程？被杀但没清出运行队列的任务？）。
+
+---
