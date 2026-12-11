@@ -27,3 +27,8 @@
 # Script files (keep executable)
 *.sh text eol=lf
 
+# Vendored crates must keep their exact bytes: cargo verifies every file against
+# .cargo-checksum.json, and any line-ending normalisation would change the hashes
+# and break the offline build on the grading machine.
+vendor-deps/** -text -eol
+vendor/** -text -eol
