@@ -1259,3 +1259,30 @@ Pipe latency: 99993.25 us     （正常 ~146us）
   确认这些抢 CPU 的任务到底是什么（残留的用例进程？被杀但没清出运行队列的任务？）。
 
 ---
+
+## Stage 43 — 抢 CPU 的是 runner 自己的 busybox 辅助进程；`sleep` 不 spin
+
+- **tag**：`eval-stage-43`
+- **证据 1**（沿用 Stage 40 的日志，未截断）：
+  ```
+  yield switched to a different task: Task(13546, "busybox") -> Task(13506, "busybox")
+  yield switched to a different task: Task(13588, "busybox") -> Task(13548, "busybox")
+  ```
+  yield 让出 CPU 后切到的全是 **`busybox`**，且 pid 每次递增约 40 —— 说明两次 yield 之间
+  创建了约 40 个进程。这些 busybox 正是 runner 自己的辅助进程
+  （每秒一个的 LTP ticker、全局 ticker、每用例一个的 watchdog 子 shell）。
+- **证据 2**：验证这些 `sleep` 是否在自旋占 CPU：
+  ```
+  /musl/busybox sleep 60 &
+  cat /proc/$p/stat 的 utime/stime →  0 0
+  2 秒后再读                        →  0 0
+  ```
+  **`sleep` 是真正阻塞的，不占 CPU。**
+- **结论**：yield 的 15~20ms 不是 idle、也不是自旋，而是**运行队列里确实有别的任务在跑**，
+  系统在我们自己的辅助进程 + 用例子进程的高频创建/销毁下处于繁忙状态，
+  每次调度点都要排队等一个或几个时间片。
+- **与最终现象的对应**：LTP 跑完后系统里仍残留约 10 个任务（`/proc/starry_stats`），
+  基准组的每次 pipe/signal/fork 调度点都要与它们竞争，于是 100ms 级的延迟。
+  这解释了"为什么只有跑过大量用例之后才退化"——正是这套高频进程churn 把队列变成常态繁忙。
+
+---
