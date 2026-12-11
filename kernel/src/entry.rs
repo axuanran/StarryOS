@@ -32,6 +32,9 @@ pub const INIT_SHELL_CANDIDATES: &[(&str, bool)] = &[
 pub fn init(script: &str, envs: &[String]) {
     pseudofs::mount_all().expect("Failed to mount pseudofs");
     spawn_alarm_task();
+    // Report a task that has been stuck inside one syscall for seconds, so an
+    // unkillable CPU hog can be identified by syscall number (STAGES.md 45).
+    axtask::register_timer_callback(|_| crate::syscall::check_stuck_syscall());
 
     let (shell, needs_subcommand, loc) = INIT_SHELL_CANDIDATES
         .iter()

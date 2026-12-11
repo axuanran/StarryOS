@@ -19,6 +19,34 @@ pub use self::{
     time::*,
 };
 
+use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+
+/// Syscall currently being executed, its start time and the owning task id.
+/// A timer callback watches these so a task stuck inside the kernel can be
+/// identified instead of only being observed as an unkillable CPU hog.
+pub static CUR_SYSNO: AtomicU32 = AtomicU32::new(0);
+pub static CUR_START_NS: AtomicU64 = AtomicU64::new(0);
+pub static CUR_TID: AtomicU64 = AtomicU64::new(0);
+static STUCK_REPORTED: AtomicU64 = AtomicU64::new(0);
+
+/// Called once per second from the timer tick handler.
+pub fn check_stuck_syscall() {
+    let sysno = CUR_SYSNO.load(Ordering::Relaxed);
+    if sysno == 0 {
+        return;
+    }
+    let start = CUR_START_NS.load(Ordering::Relaxed);
+    let tid = CUR_TID.load(Ordering::Relaxed);
+    let now = axhal::time::monotonic_time_nanos();
+    if now.saturating_sub(start) > 2_000_000_000 && STUCK_REPORTED.load(Ordering::Relaxed) != tid {
+        STUCK_REPORTED.store(tid, Ordering::Relaxed);
+        warn!(
+            "syscall {sysno} of task {tid} has been running for {} ms",
+            now.saturating_sub(start) / 1_000_000
+        );
+    }
+}
+
 pub fn handle_syscall(uctx: &mut UserContext) {
     let Some(sysno) = Sysno::new(uctx.sysno()) else {
         warn!("Invalid syscall number: {}", uctx.sysno());
@@ -27,6 +55,10 @@ pub fn handle_syscall(uctx: &mut UserContext) {
     };
 
     trace!("Syscall {sysno:?}");
+
+    CUR_SYSNO.store(sysno as u32, Ordering::Relaxed);
+    CUR_TID.store(axtask::current().id().as_u64(), Ordering::Relaxed);
+    CUR_START_NS.store(axhal::time::monotonic_time_nanos(), Ordering::Relaxed);
 
     let result = match sysno {
         // fs ctl
@@ -650,6 +682,7 @@ pub fn handle_syscall(uctx: &mut UserContext) {
         }
     };
     debug!("Syscall {sysno} return {result:?}");
+    CUR_SYSNO.store(0, Ordering::Relaxed);
 
     uctx.set_retval(result.unwrap_or_else(|err| -LinuxError::from(err).code() as _) as _);
 }
