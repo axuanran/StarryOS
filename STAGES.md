@@ -1158,3 +1158,26 @@ Pipe latency: 99993.25 us     （正常 ~146us）
   若确认是"队列空导致进 idle"，再查 `transition_state`/`put_task_with_state` 的失败原因。
 
 ---
+
+## Stage 39 — vendor `axtask` 并给 `resched()` 加观测
+
+- **tag**：`eval-stage-39`
+- **改动**：
+  1. 把 `axtask-0.3.0-preview.2` vendor 到 `vendor/axtask`，在 `Cargo.toml` 的
+     `[patch.crates-io]` 里指向它（与 `axfs-ng` / `axnet-ng` 同样的做法）；
+  2. 在 `resched()` 里：`pick_next_task()` 返回 `None` 时打一条限速日志
+     `resched: run queue empty, switching to idle`。
+- **实测**（musl LTP，第 114 个用例时）：
+  ```
+  cases: 114      idle-resched: 60
+  do_exit: 27711us (ctid 27628us [write 3us, futex 15us, yield 27608us], ...)
+  do_exit: 10601us (ctid 10521us [write 2us, futex 14us, yield 10503us], ...)
+  ```
+  运行队列为空的 resched 确实频繁发生，`yield` 依旧是 10~27ms。
+- **注意**：这条日志是限速（1 条/秒）的，且"运行队列为空"在**正常空载时也会出现**
+  （所有任务都阻塞时本就该进 idle）。所以它**还不能作为定论**——
+  需要下一步在 `yield_current()` 里**直接记录**"放回队列后队列长度"与"resched 是否选到自己"，
+  才能证明是 yield 的任务没有被正确放回。
+- **仍然确定的事实**：`yield_now()` 单次 10~27ms ≈ 一个 tick，且它占 `do_exit` 的 99% 以上。
+
+---

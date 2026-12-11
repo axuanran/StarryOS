@@ -92,3 +92,4 @@ all-features = true
 [patch.crates-io]
 axfs-ng = { path = "vendor/axfs-ng" }
 axnet-ng = { path = "vendor/axnet-ng" }
+axtask = { path = "vendor/axtask" }
