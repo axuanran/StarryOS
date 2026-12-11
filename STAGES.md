@@ -1026,3 +1026,36 @@ Pipe latency: 99993.25 us     （正常 ~146us）
   那么结论就变成"进程销毁被反复抢占/延迟"，即问题回到**调度器**而不是内存路径。
 
 ---
+
+## Stage 34 — 决定性发现：`waitpid` 在**忙等**，CPU 时间 ≈ 墙钟时间
+
+- **tag**：`eval-stage-34`
+- **实验**：`fwprobe2` 同时记录**墙钟**与**进程 CPU 时间**（`CLOCK_PROCESS_CPUTIME_ID`）：
+
+  | 状态 | fork wall / cpu | wait wall / cpu |
+  |---|---|---|
+  | 健康 | 713.5µs / 655.0µs | 617.0µs / **620.4µs** |
+  | 退化 | 858.7µs / 833.6µs | 99403.9µs / **99415.0µs** |
+
+  **`wait` 的 CPU 时间几乎等于墙钟时间** —— 父进程不是"没被调度"，而是在 `waitpid`
+  里**持续消耗 CPU 忙等**。
+- **先验证了 CPU 计时本身可信**：
+  - shell `sleep 3` 之后 `/proc/$$/stat` 的 utime/stime 仍是 `0 0`（阻塞不记 CPU 时间）；
+  - 让子进程烧 30 万次循环再 `wait`，shell 自身的 utime/stime 仍是 `0 0`
+    （**子进程的 CPU 不会算到父进程头上**）。
+  所以上表里那 99ms 是父进程自己真烧掉的。
+- **这意味着**：
+  1. 退化不是"唤醒延迟"，而是**父进程自旋等待子进程销毁完成**；
+  2. 自旋时长 = 子进程销毁时长，而销毁时长又随运行增长（Stage 31/32）；
+  3. 健康态下也有同样的自旋（617µs），只是销毁快所以不明显。
+- **代码线索**：`sys_waitpid` 用 `block_on(poll_fn(...))`，Pending 时
+  `proc_data.child_exit_event.register(cx.waker())`。`axtask::future::block_on` 的循环里，
+  如果 `woke` 在 poll 期间被置位，会走 `crate::yield_now()` 分支**立即重新 poll**——
+  一旦有东西在每次 poll 时都唤醒当前任务，就变成"yield + 重新 poll"的自旋。
+  `PollSet::register` 在覆盖旧 waker 时若 `!old.will_wake(waker)` 会调用 `old.wake()`，
+  这是一个可疑的自唤醒源。
+- **下一步**：确认自旋来源后，把等待改成"先注册事件再复查条件"的标准阻塞模式，
+  验收标准：退化态 `wait` 的 **CPU 时间**接近 0（而不是墙钟变短），
+  `lat_pipe` 随之外层恢复到 ~146µs。
+
+---
