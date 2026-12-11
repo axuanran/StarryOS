@@ -1207,3 +1207,25 @@ Pipe latency: 99993.25 us     （正常 ~146us）
   一次跑批即可确定是上面哪一种，然后就能下修复。
 
 ---
+
+## Stage 41 — **更正 Stage 40**：入队失败的全部是 idle 任务（正常行为）
+
+- **tag**：`eval-stage-41`
+- **做法**：在失败日志里打印任务名、状态、`is_idle`、`is_running`。
+- **实测**：
+  ```
+  yield: enqueue failed for Task(1, "idle") (state=Ready, is_idle=true, is_running=false)
+  yield: enqueue failed for Task(1, "idle") (state=Ready, is_idle=true, is_running=false)
+  ```
+  **5968 次失败全部来自 idle 任务**。`put_task_with_state` 里 `!task.is_idle()` 这个判断
+  本来就不允许把 idle 任务放进运行队列 —— **这是设计如此，不是缺陷**。
+- **因此 Stage 40 的结论作废**：不能据此认为"普通任务 yield 时入队失败"。
+- **仍然成立的硬事实**（多轮实测，未变）：
+  1. `yield_now()` 单次 10~27ms ≈ 一个 tick，占 `do_exit` 的 99% 以上；
+  2. 其它所有子步骤（用户内存写、futex 唤醒、信号投递、事件唤醒、SHM 清理）都在**微秒级**；
+  3. 健康态下同样的调度点只要 617µs（`fwprobe2` 的 wait 阶段）；
+  4. tick 频率正常（104Hz）、内存分配器正常、无对象泄漏、无时钟跳变。
+- **尚未回答的问题**：为什么退化态下一次 yield 恰好要等一个 tick。
+  已排除"idle 任务入队失败"这个解释。
+
+---

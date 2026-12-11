@@ -295,7 +295,19 @@ impl<G: BaseGuard> CurrentRunQueueRef<'_, G> {
             .inner
             .put_task_with_state(curr.clone(), TaskState::Running, false);
         if !queued {
-            warn!("yield: put_task_with_state failed for {}", curr.id_name());
+            use core::sync::atomic::{AtomicU64, Ordering};
+            static LAST_FAIL: AtomicU64 = AtomicU64::new(0);
+            let now = axhal::time::monotonic_time_nanos();
+            if now.saturating_sub(LAST_FAIL.load(Ordering::Relaxed)) > 1_000_000_000 {
+                LAST_FAIL.store(now, Ordering::Relaxed);
+                warn!(
+                    "yield: enqueue failed for {} (state={:?}, is_idle={}, is_running={})",
+                    curr.id_name(),
+                    curr.state(),
+                    curr.is_idle(),
+                    curr.is_running()
+                );
+            }
         }
         unsafe { IN_YIELD.write_current_raw(true) };
         self.inner.resched();
