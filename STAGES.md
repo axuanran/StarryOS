@@ -1368,3 +1368,28 @@ Pipe latency: 99993.25 us     （正常 ~146us）
   这是调度/信号子系统的结构性改动，不是小修。
 
 ---
+
+## Stage 48 — 时钟中断**确实**返回内核循环；缺的是 `check_signals` 的语义
+
+- **tag**：`eval-stage-48`
+- **背景**：Stage 45/46 证明那个 `kill -9` 杀不掉的进程在**用户态空转**。
+  一个自然推论是"信号只在 syscall 返回时投递，用户态纯循环永远收不到"。
+- **本次验证**：在 `new_user_task` 的用户循环里，对 `ReturnReason::Interrupt` 分支加一条
+  限速日志，然后跑一个纯用户态忙循环（`while` 递增 300 万次）：
+  ```
+  return-to-loop: Interrupt        <-- 出现了
+  LOOP_DONE
+  ```
+  **说明时钟中断会返回这个 Rust 循环**，而循环在每次返回后都会调用
+  `while check_signals(thr, &mut uctx, None) {}`。
+- **因此前面的推论不成立**：信号投递的"入口"是通的，问题在 `check_signals` 内部：
+  - 那个进程的挂起 SIGKILL 是**进程级**（`kill -9 <pid>` 走的 process 队列），
+    而 `thr.signal.check_signals(...)` 主要看线程级队列；
+  - Stage 46 的中断回调里我们同时检查了 thread + process 两级、能看到 SIGKILL 挂起，
+    但 `check_signals` 这条路始终没有把它取出来执行。
+- **下一步**：查 `starry-signal` 的 `ProcessSignalManager::pending()` 与
+  `ThreadSignalManager::check_signals()` 的交互——进程级挂起信号是否会被线程取出执行。
+  这是最后一个未知点，且**范围很小**（一个 crate 里的取信号逻辑）。
+- **本次改动已回退**（探针只为验证，不留日志噪声）。
+
+---
