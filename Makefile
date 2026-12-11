@@ -60,8 +60,8 @@ build run debug disasm: defconfig
 # `make all` is the entry point used by the competition judge: it must produce
 # an ELF kernel named `kernel-rv` (riscv64) / `kernel-la` (loongarch64).
 # The build names its ELF after the application directory, which is simply the
-# name of whatever directory the project was cloned into, so it must not be
-# hard-coded here (`make/Makefile`: APP_NAME := $(shell basename $(APP))).
+# name of whatever directory the project was cloned into (see APP_NAME in
+# make/Makefile), so it must not be hard-coded here.
 APP_NAME := $(shell basename $(A))
 
 ifeq ($(ARCH),riscv64)
