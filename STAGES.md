@@ -1286,3 +1286,32 @@ Pipe latency: 99993.25 us     （正常 ~146us）
   这解释了"为什么只有跑过大量用例之后才退化"——正是这套高频进程churn 把队列变成常态繁忙。
 
 ---
+
+## Stage 44 — 用例改用 `timeout` 前台执行（进程数大减），但退化依旧
+
+- **tag**：`eval-stage-44`
+- **改动**（`src/init.sh`）：`run_bounded` 从"后台执行 + 每用例 spawn 一个
+  `sleep 60` watchdog + 反复 `wait`"改成**前台执行 + busybox `timeout`**：
+  ```
+  ( cd "$1" && exec "$BB" timeout "$PER_CASE_TIMEOUT" "$2" )
+  ```
+  先验证了这条路的可行性：
+  - `alarm()` 在本内核可用且**跨 `exec` 保留**（`/runcase 3 sleep 10` → `EXIT=142`，即 128+SIGALRM）；
+  - busybox 自带 `timeout` applet（此前误判为缺失），
+    `timeout 3 sleep 10` → `143`，`timeout 3 true` → `0`。
+- **收益**：每个用例少掉 2 个进程（watchdog 子 shell + `sleep` 子进程），
+  也不再需要 `wait` 重试循环，用例是纯前台执行。
+- **结果：退化依旧**
+  ```
+  fork: wall  803.5 us, cpu  779.9 us
+  wait: wall 98608.1 us, cpu 98620.4 us
+  Pipe latency: 99992.08 us
+  ```
+  LTP 组照常跑完（292 个用例），但跑完之后 `wait` 仍要 98.6ms、`lat_pipe` 仍要 100ms。
+- **因此可以排除**：runner 每用例的 watchdog/watch 机制**不是**退化的原因
+  （这一轮把它的进程开销降到了 1/3，退化程度没有任何变化）。
+- **剩余唯一可疑方向**：**LTP 用例自身留下的"就绪任务"仍在运行队列里**，
+  在跑批结束后持续与后续的基准测试争夺 CPU。下一步应当直接枚举这些任务的来源
+  （例如跑批结束后 `ls /proc` 看剩下什么、以及它们的 CPU 时间是否在增长）。
+
+---

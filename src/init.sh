@@ -161,27 +161,12 @@ iperf_testcode.sh netperf_testcode.sh \
 lmbench_testcode.sh iozone_testcode.sh unixbench_testcode.sh \
 ltp_testcode.sh"
 
-# Runs "$2" from directory "$1" and kills it after PER_CASE_TIMEOUT seconds.
-# A test can be interrupted mid-wait by SIGUSR1 (LTP does that), so re-wait
-# until the process is really gone or the budget is spent.
+# Runs "$2" from directory "$1" in the foreground under busybox `timeout`.
+# Using `timeout` instead of a watchdog process per case removes the process
+# churn that made every schedule point slow after a long run (STAGES.md 42/43).
 run_bounded() {
-    ( cd "$1" && exec "$2" ) &
-    bounded_pid=$!
-    (
-        "$BB" sleep "$PER_CASE_TIMEOUT"
-        kill -9 "$bounded_pid" 2>/dev/null
-    ) &
-    watchdog_pid=$!
-    rc=0
-    while :; do
-        wait "$bounded_pid" 2>/dev/null
-        rc=$?
-        # A stray SIGUSR1 (LTP raises them) interrupts `wait` early while the
-        # case is still running, so re-wait until the process is really gone.
-        kill -0 "$bounded_pid" 2>/dev/null || break
-    done
-    kill -9 "$watchdog_pid" 2>/dev/null
-    return "$rc"
+    ( cd "$1" && exec "$BB" timeout "$PER_CASE_TIMEOUT" "$2" )
+    return $?
 }
 
 # The shipped ltp_testcode.sh runs every case in one shell, so a single hanging
