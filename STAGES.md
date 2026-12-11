@@ -1104,3 +1104,32 @@ Pipe latency: 99993.25 us     （正常 ~146us）
   `exit_event.wake`），确认 12.7ms 具体落在哪个唤醒调用上。
 
 ---
+
+## Stage 37 — **根因锁定：`yield_now()` 单次耗时 12~13ms（≈ 一个 tick）**
+
+- **tag**：`eval-stage-37`
+- **做法**：把 `do_exit` 的 `ctid` 段继续拆成三个计时点（用户内存写、futex 表唤醒、`yield_now`）。
+- **实测**（musl LTP，第 114 个用例时）：
+  ```
+  do_exit: 12929us (ctid 12841us [write 2us, futex 13us, yield 12825us], robust 0us,
+                    exit_thread 7us, signal 43us, wakes 19us, shm 9us, tail 5us)
+  do_exit: 12176us (ctid 12096us [write 2us, futex 13us, yield 12079us], ...)
+  do_exit: 13485us (ctid 13409us [write 2us, futex 12us, yield 13393us], ...)
+  ```
+  **`axtask::yield_now()` 一次就要 12~13ms**，其它所有子步骤都在微秒级。
+- **关键观察**：12~13ms ≈ **一个时钟 tick（10ms）+ 开销**。
+  这与"yield 之后调度器切到了 idle 任务，CPU 进入等待中断状态，直到下一次 tick 才把
+  这个任务重新调度回来"完全吻合。
+- **这一条解释了全部现象**：
+  | 现象 | 解释 |
+  |---|---|
+  | `waitpid` 慢 ~100ms | 子进程退出时要 yield + 父进程被唤醒也要重新调度，每次 ~10ms，累计 |
+  | `Pipe latency` 慢 685 倍 | 每次 pipe 往返 2 次调度 |
+  | `simple syscall` 只慢 2 倍 | 不涉及调度 |
+  | 只在跑过大量用例后出现 | 某个调度器状态被推高后，`yield_now` 才开始走"进 idle 等 tick"的路径 |
+  | `aspace drop` 也慢 | 销毁过程中同样发生调度点 |
+- **下一步**：读 `axtask` 的 `yield_now` / `resched` / `pick_next_task`，
+  确认为什么在退化态下 yield 会选中 idle 任务而不是自己（或其它就绪任务），
+  以及这个"退化态"到底是哪个计数器/优先级状态被推高了。
+
+---

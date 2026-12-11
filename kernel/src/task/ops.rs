@@ -204,16 +204,28 @@ pub fn do_exit(exit_code: i32, group_exit: bool) {
 
     info!("{} exit with code: {}", curr.id_name(), exit_code);
 
+    let t_ctid0 = axhal::time::monotonic_time_nanos();
     let clear_child_tid = thr.clear_child_tid() as *mut u32;
+    let mut ctid_write_us = 0u64;
+    let mut ctid_futex_us = 0u64;
+    let mut ctid_yield_us = 0u64;
     if clear_child_tid.vm_write(0).is_ok() {
+        let ct_a = axhal::time::monotonic_time_nanos();
+        ctid_write_us = ct_a.saturating_sub(t_ctid0) / 1000;
         let key = FutexKey::new_current(clear_child_tid as usize);
         let table = futex_table_for(&key);
         let guard = table.get(&key);
-        if let Some(futex) = guard {
+        if let Some(futex) = guard.as_ref() {
             futex.wq.wake(1, u32::MAX);
         }
+        drop(guard);
+        let ct_b = axhal::time::monotonic_time_nanos();
+        ctid_futex_us = ct_b.saturating_sub(ct_a) / 1000;
         axtask::yield_now();
+        let ct_c = axhal::time::monotonic_time_nanos();
+        ctid_yield_us = ct_c.saturating_sub(ct_b) / 1000;
     }
+    let t_ctid1 = axhal::time::monotonic_time_nanos();
     let head = thr.robust_list_head() as *const RobustListHead;
     if !head.is_null()
         && let Err(err) = exit_robust_list(head)
@@ -221,22 +233,33 @@ pub fn do_exit(exit_code: i32, group_exit: bool) {
         warn!("exit robust list failed: {err:?}");
     }
 
+    let t_pre = axhal::time::monotonic_time_nanos();
+    let ctid_us = t_ctid1.saturating_sub(t_ctid0) / 1000;
+    let robust_us = t_pre.saturating_sub(t_ctid1) / 1000;
+    let mut t_exit_thread = t_pre;
+    let mut t_signal = t_pre;
+    let mut t_wakes = t_pre;
+    let mut t_shm = t_pre;
     let process = &thr.proc_data.proc;
     if process.exit_thread(curr.id().as_u64() as Pid, exit_code) {
         process.exit();
+        t_exit_thread = axhal::time::monotonic_time_nanos();
         if let Some(parent) = process.parent() {
             if let Some(signo) = thr.proc_data.exit_signal {
                 let _ = send_signal_to_process(parent.pid(), Some(SignalInfo::new_kernel(signo)));
             }
+            t_signal = axhal::time::monotonic_time_nanos();
             if let Ok(data) = get_process_data(parent.pid()) {
                 data.child_exit_event.wake();
             }
         }
         thr.proc_data.exit_event.wake();
+        t_wakes = axhal::time::monotonic_time_nanos();
 
         crate::syscall::SHM_MANAGER
             .lock()
             .clear_proc_shm(process.pid());
+        t_shm = axhal::time::monotonic_time_nanos();
     }
     thr.exit_event.wake();
 
@@ -248,8 +271,17 @@ pub fn do_exit(exit_code: i32, group_exit: bool) {
         }
     }
     thr.set_exit();
-    let exit_dt = axhal::time::monotonic_time_nanos().saturating_sub(exit_t0);
+    let exit_t1 = axhal::time::monotonic_time_nanos();
+    let exit_dt = exit_t1.saturating_sub(exit_t0);
     if exit_dt > 5_000_000 {
-        warn!("do_exit: {}us before set_exit", exit_dt / 1000);
+        warn!(
+            "do_exit: {}us before set_exit (ctid {ctid_us}us [write {ctid_write_us}us, futex {ctid_futex_us}us, yield {ctid_yield_us}us], robust {robust_us}us, exit_thread {}us, signal {}us, wakes {}us, shm {}us, tail {}us)",
+            exit_dt / 1000,
+            t_exit_thread.saturating_sub(t_pre) / 1000,
+            t_signal.saturating_sub(t_exit_thread) / 1000,
+            t_wakes.saturating_sub(t_signal) / 1000,
+            t_shm.saturating_sub(t_wakes) / 1000,
+            exit_t1.saturating_sub(t_shm) / 1000,
+        );
     }
 }
