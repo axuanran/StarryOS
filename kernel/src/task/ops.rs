@@ -198,6 +198,7 @@ pub fn exit_robust_list(head: *const RobustListHead) -> AxResult<()> {
 }
 
 pub fn do_exit(exit_code: i32, group_exit: bool) {
+    let exit_t0 = axhal::time::monotonic_time_nanos();
     let curr = current();
     let thr = curr.as_thread();
 
@@ -247,4 +248,8 @@ pub fn do_exit(exit_code: i32, group_exit: bool) {
         }
     }
     thr.set_exit();
+    let exit_dt = axhal::time::monotonic_time_nanos().saturating_sub(exit_t0);
+    if exit_dt > 5_000_000 {
+        warn!("do_exit: {}us before set_exit", exit_dt / 1000);
+    }
 }

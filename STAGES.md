@@ -1081,3 +1081,26 @@ Pipe latency: 99993.25 us     （正常 ~146us）
   本轮就是靠一个 1 秒自旋的对照实验发现了错误。
 
 ---
+
+## Stage 36 — `do_exit` 本身也要 12.7ms（退化是全局的，不止地址空间）
+
+- **tag**：`eval-stage-36`
+- **改动**：给 `do_exit` 加总计时（超过 5ms 打日志）。
+- **实测**（musl LTP，第 114 个用例时）：
+  ```
+  do_exit: 12701us before set_exit
+  do_exit: 12404us before set_exit
+  do_exit: 12506us before set_exit
+  aspace drop: 5 areas, 487 pages, 6345us (13us/page)
+  ```
+  - `do_exit` 在 `set_exit()` **之前**就花了 **12.7ms**（健康状态下是微秒级）；
+  - 同一时刻 `aspace drop` 是 6.3ms / 487 页（13µs/页，健康态是 <0.065µs/页）。
+- **推论**：慢的不只是 unmap。`do_exit` 前半段做的事情是：
+  清 child_tid/futex、退出 robust list、`process.exit_thread/exit`、
+  **给父进程发 SIGCHLD 并唤醒 `child_exit_event`**、SHM 清理。
+  这些操作与 `aspace drop` 的共同点是——**都要唤醒/调度任务**（信号投递、事件唤醒、释放后的调度）。
+  因此怀疑点从"内存路径"转向**唤醒/调度路径的单次成本**在退化态被放大了两个数量级。
+- **下一步**：把 `do_exit` 的前半段再拆（`send_signal_to_process`、`process.exit_thread`、
+  `exit_event.wake`），确认 12.7ms 具体落在哪个唤醒调用上。
+
+---
