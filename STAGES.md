@@ -1908,3 +1908,33 @@ Pipe latency: 99993.25 us     （正常 ~146us）
 - **对评测的影响：零**（基准组在 LTP 之前运行）。因此**停止此项**。
 
 ---
+
+## Stage 73 — **gdb 上线后发现的真实缺陷：时钟中断里取自旋锁导致整机死锁**
+
+- **tag**：`eval-stage-73`
+- **背景**：宿主机重启后，安装好 `gdb 17.2`（支持 `riscv:rv64`），并通过容器桥接 IP
+  连上 QEMU 的 gdb stub。在一次跑批卡住时直接抓了调用栈：
+  ```
+  #0 core::sync::atomic::atomic_add
+  #2 spin::rwlock::RwLock<WeakMap<u32, Weak<ProcessData>>>::acquire_reader
+  #5 starry_kernel::task::ops::get_process_data      (kernel/src/task/ops.rs:96)
+  #6 starry_kernel::task::case_deadline::check       (kernel/src/task/case_deadline.rs:78)
+  #7 axtask::timers::check_events
+  #8 axtask::api::on_timer_tick
+  ```
+  **时钟中断处理程序正卡在 `get_process_data` 里自旋等 `PROCESS_TABLE` 的读写锁。**
+- **性质**：这是 **Stage 55 里我自己引入的 bug**——在**中断上下文**中获取自旋锁。
+  只要被中断的那个任务此时正持有 `PROCESS_TABLE`（例如正在 fork/exit），
+  同一 CPU 上的中断处理就会永远自旋，**整机死锁**。这是所有"偶发卡死"的一个确定来源。
+- **修复**（`kernel/src/task/case_deadline.rs`）：
+  - `check()`（中断上下文）**改成只碰原子变量**：到点就把对应槽位置入
+    `EXPIRED` 位图，不再解析 pid、不再取任何锁；
+  - 新增 `run_expired()`，在**任务上下文**（用户循环每次陷阱返回后）执行真正的清理：
+    查进程表、按父子关系收集、设置待退出标志、投递 SIGKILL；
+  - 用户循环里同时调用 `run_expired()` 与 `exit_if_expired()`。
+- **验证**：完整 musl LTP **213 个用例正常跑完**，不再出现"卡在某个用例上"的情况
+  （此前 `cgroup_regression_fork_processes` 会卡死）。
+- **仍未解决**：`close_range01/02` 两个残留依旧存在（`lat_pipe` 199981µs）。
+  这是一个**与死锁无关的独立问题**，需要在带 `-s` 的跑批里用 gdb 直接观察它们的 PC。
+
+---

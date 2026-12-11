@@ -67,36 +67,50 @@ pub fn status() -> (i32, u64) {
     (count, if count == 0 { 0 } else { min_left / 1_000_000 })
 }
 
-/// Called once per second from the timer tick.
+/// Bitmap of target slots whose deadline has passed.
+static EXPIRED: AtomicU64 = AtomicU64::new(0);
+
+/// Called from the timer tick (IRQ context).
+///
+/// It may only touch atomics: taking a spin lock here deadlocks the machine as
+/// soon as the interrupted task already holds that lock, which is exactly what
+/// happened with PROCESS_TABLE (STAGES.md 73).
 pub fn check() {
     let now = axhal::time::monotonic_time_nanos();
     for i in 0..MAX_TARGETS {
+        if TARGET_PIDS[i].load(Ordering::Relaxed) == 0 {
+            continue;
+        }
+        if now >= TARGET_DEADLINES[i].load(Ordering::Relaxed) {
+            EXPIRED.fetch_or(1 << i, Ordering::Relaxed);
+        }
+    }
+}
+
+/// Does the real work for expired deadlines. Must run in **task** context, where
+/// taking the process/task table locks is safe.
+pub fn run_expired() {
+    let bits = EXPIRED.swap(0, Ordering::Relaxed);
+    if bits == 0 {
+        return;
+    }
+    let now = axhal::time::monotonic_time_nanos();
+    for i in 0..MAX_TARGETS {
+        if bits & (1 << i) == 0 {
+            continue;
+        }
         let pid = TARGET_PIDS[i].load(Ordering::Relaxed);
-        if pid == 0 || now < TARGET_DEADLINES[i].load(Ordering::Relaxed) {
+        if pid == 0 {
             continue;
         }
         let Ok(data) = super::get_process_data(pid as u32) else {
-            // Target is gone; free the slot.
             TARGET_PIDS[i].store(0, Ordering::Relaxed);
             continue;
         };
         static LAST_WARN: AtomicU64 = AtomicU64::new(0);
         if now.saturating_sub(LAST_WARN.load(Ordering::Relaxed)) > 5_000_000_000 {
             LAST_WARN.store(now, Ordering::Relaxed);
-            // Report what the target is actually doing: this is what decides
-            // whether the deadline can ever reach it (STAGES.md 69-70).
-            for tid in data.proc.threads() {
-                if let Ok(task) = super::get_task(tid) {
-                    let pending_exit = task
-                        .try_as_thread()
-                        .map(|t| t.pending_exit())
-                        .unwrap_or(false);
-                    warn!(
-                        "case deadline: pid {pid} tid {tid} state={:?} pending_exit={pending_exit}",
-                        task.state()
-                    );
-                }
-            }
+            warn!("case deadline: pid {pid} exceeded its deadline");
         }
         let _ = &data;
         for p in super::processes() {
@@ -113,10 +127,6 @@ pub fn check() {
                 {
                     KILL_TIDS[slot].store(tid, Ordering::Relaxed);
                 }
-                // A task blocked inside the kernel never reaches the user loop, so
-                // the deadline flag alone cannot retire it. Mark the thread as
-                // exiting as well: the user loop breaks on pending_exit() the moment
-                // it wakes for any reason, and the SIGKILL below makes it wake.
                 if let Ok(task) = super::get_task(tid as u32)
                     && let Some(thr) = task.try_as_thread()
                 {
