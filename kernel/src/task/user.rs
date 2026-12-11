@@ -30,6 +30,7 @@ pub fn new_user_task(name: &str, mut uctx: UserContext, set_child_tid: usize) ->
                 match reason {
                     ReturnReason::Syscall => handle_syscall(&mut uctx),
                     ReturnReason::PageFault(addr, flags) => {
+                        crate::syscall::note_trap(2, addr.as_usize() as u64);
                         if !thr.proc_data.aspace.lock().handle_page_fault(addr, flags) {
                             info!(
                                 "{:?}: segmentation fault at {:#x} {:?}",
@@ -39,7 +40,7 @@ pub fn new_user_task(name: &str, mut uctx: UserContext, set_child_tid: usize) ->
                                 .expect("Failed to send SIGSEGV");
                         }
                     }
-                    ReturnReason::Interrupt => {}
+                    ReturnReason::Interrupt => crate::syscall::note_trap(3, 0),
                     #[allow(unused_labels)]
                     ReturnReason::Exception(exc_info) => 'exc: {
                         // TODO: detailed handling

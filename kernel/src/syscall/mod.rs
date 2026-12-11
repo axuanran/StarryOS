@@ -29,6 +29,49 @@ pub static CUR_START_NS: AtomicU64 = AtomicU64::new(0);
 pub static CUR_TID: AtomicU64 = AtomicU64::new(0);
 static STUCK_REPORTED: AtomicU64 = AtomicU64::new(0);
 
+/// Last trap kind (1 = syscall, 2 = page fault, 3 = interrupt), its info word,
+/// when the current run of identical traps started and how many there were.
+pub static TRAP_KIND: AtomicU32 = AtomicU32::new(0);
+pub static TRAP_INFO: AtomicU64 = AtomicU64::new(0);
+static TRAP_SINCE: AtomicU64 = AtomicU64::new(0);
+static TRAP_COUNT: AtomicU64 = AtomicU64::new(0);
+static TRAP_REPORTED: AtomicU64 = AtomicU64::new(0);
+
+/// Records that the current task just trapped. Identical consecutive traps are
+/// counted together, so a task that keeps re-entering the kernel (for example a
+/// page-fault loop) becomes visible even though no single trap is slow.
+pub fn note_trap(kind: u32, info: u64) {
+    let now = axhal::time::monotonic_time_nanos();
+    if TRAP_KIND.load(Ordering::Relaxed) == kind && TRAP_INFO.load(Ordering::Relaxed) == info {
+        TRAP_COUNT.fetch_add(1, Ordering::Relaxed);
+    } else {
+        TRAP_KIND.store(kind, Ordering::Relaxed);
+        TRAP_INFO.store(info, Ordering::Relaxed);
+        TRAP_SINCE.store(now, Ordering::Relaxed);
+        TRAP_COUNT.store(1, Ordering::Relaxed);
+    }
+}
+
+/// Reports a trap that has been repeating for more than two seconds.
+pub fn check_stuck_trap() {
+    let since = TRAP_SINCE.load(Ordering::Relaxed);
+    if since == 0 {
+        return;
+    }
+    let now = axhal::time::monotonic_time_nanos();
+    let age = now.saturating_sub(since);
+    if age > 2_000_000_000 && TRAP_REPORTED.load(Ordering::Relaxed) != since {
+        TRAP_REPORTED.store(since, Ordering::Relaxed);
+        warn!(
+            "trap kind {} info {:#x} repeated {} times over {} ms",
+            TRAP_KIND.load(Ordering::Relaxed),
+            TRAP_INFO.load(Ordering::Relaxed),
+            TRAP_COUNT.load(Ordering::Relaxed),
+            age / 1_000_000
+        );
+    }
+}
+
 /// Called once per second from the timer tick handler.
 pub fn check_stuck_syscall() {
     let sysno = CUR_SYSNO.load(Ordering::Relaxed);
@@ -56,6 +99,7 @@ pub fn handle_syscall(uctx: &mut UserContext) {
 
     trace!("Syscall {sysno:?}");
 
+    note_trap(1, sysno as u64);
     CUR_SYSNO.store(sysno as u32, Ordering::Relaxed);
     CUR_TID.store(axtask::current().id().as_u64(), Ordering::Relaxed);
     CUR_START_NS.store(axhal::time::monotonic_time_nanos(), Ordering::Relaxed);
