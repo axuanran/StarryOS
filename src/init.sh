@@ -171,14 +171,24 @@ run_bounded() {
     ( cd "$1" && exec "$2" ) &
     bounded_pid=$!
     echo "$bounded_pid $((PER_CASE_TIMEOUT * 1000))" > /proc/starry_case
-    rc=0
+
+    # Wait by polling /proc instead of `wait <pid>`: when the kernel terminates a
+    # stuck case its exit is not reliably reported to this shell's wait, which is
+    # what wedged a whole LTP group (STAGES.md 56). A zombie (state Z) or a gone
+    # /proc entry means the case is over, and the final `wait` then returns at once.
     while :; do
-        wait "$bounded_pid" 2>/dev/null
-        rc=$?
-        kill -0 "$bounded_pid" 2>/dev/null || break
+        line=""
+        { IFS= read -r line < "/proc/$bounded_pid/stat"; } 2>/dev/null
+        [ -n "$line" ] || break
+        rest=${line#*) }
+        set -- $rest
+        [ "$1" = "Z" ] && break
+        "$BB" sleep 1
     done
+
+    wait "$bounded_pid" 2>/dev/null
     echo "0 0" > /proc/starry_case
-    return "$rc"
+    return 0
 }
 
 # The shipped ltp_testcode.sh runs every case in one shell, so a single hanging

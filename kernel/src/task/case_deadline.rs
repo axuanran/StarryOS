@@ -13,20 +13,22 @@ use super::do_exit;
 
 static TARGET_PID: AtomicI32 = AtomicI32::new(0);
 static DEADLINE_NS: AtomicU64 = AtomicU64::new(0);
-static KILL_TID: AtomicU64 = AtomicU64::new(0);
+/// Threads that have to exit at their next trap (the case and its children).
+const MAX_KILL_TIDS: usize = 8;
+static KILL_TIDS: [AtomicU64; MAX_KILL_TIDS] = [const { AtomicU64::new(0) }; MAX_KILL_TIDS];
 
 /// Arms (or clears, with `pid == 0`) a deadline for `pid` `ms` milliseconds from now.
 pub fn arm(pid: i32, ms: u64) {
     if pid <= 0 || ms == 0 {
         TARGET_PID.store(0, Ordering::Relaxed);
         DEADLINE_NS.store(0, Ordering::Relaxed);
-        KILL_TID.store(0, Ordering::Relaxed);
+        clear_kill_tids();
         return;
     }
     let now = axhal::time::monotonic_time_nanos();
     TARGET_PID.store(pid, Ordering::Relaxed);
     DEADLINE_NS.store(now + ms * 1_000_000, Ordering::Relaxed);
-    KILL_TID.store(0, Ordering::Relaxed);
+    clear_kill_tids();
 }
 
 /// Returns `(pid, remaining_ms)` for the armed deadline.
@@ -45,7 +47,7 @@ pub fn status() -> (i32, u64) {
 /// where do_exit does not take effect, see STAGES.md 46).
 pub fn check() {
     let pid = TARGET_PID.load(Ordering::Relaxed);
-    if pid == 0 || KILL_TID.load(Ordering::Relaxed) != 0 {
+    if pid == 0 || KILL_TIDS[0].load(Ordering::Relaxed) != 0 {
         return;
     }
     let now = axhal::time::monotonic_time_nanos();
@@ -53,14 +55,23 @@ pub fn check() {
         return;
     }
     if let Ok(data) = super::get_process_data(pid as u32) {
-        let tids = data.proc.threads();
-        if let Some(tid) = tids.first() {
-            warn!("case deadline: pid {pid} (tid {tid}) exceeded its deadline");
-            // Two prongs: the flag lets a user-mode spinner exit at its next trap,
-            // and the signal wakes a task that is blocked in a syscall (which
-            // never returns to the loop on its own).
-            KILL_TID.store(*tid as u64, Ordering::Relaxed);
-            for tid in tids {
+        // A case that forks leaves children behind, and it is those children that
+        // keep spinning (observed: close_range01/02). Kill the whole process group.
+        let pgid = data.proc.group().pgid();
+        warn!("case deadline: pid {pid} (pgid {pgid}) exceeded its deadline");
+        let mut slot = 0;
+        for p in super::processes() {
+            if p.proc.group().pgid() != pgid {
+                continue;
+            }
+            for tid in p.proc.threads() {
+                if slot < MAX_KILL_TIDS {
+                    KILL_TIDS[slot].store(tid as u64, Ordering::Relaxed);
+                    slot += 1;
+                }
+                // The flag handles a user-mode spinner at its next trap; the signal
+                // wakes a task blocked inside a syscall (which never returns to the
+                // loop by itself).
                 let _ = super::send_signal_to_thread(
                     None,
                     tid,
@@ -74,9 +85,17 @@ pub fn check() {
 
 /// Called from the user task loop: exits the task if its deadline expired.
 pub fn exit_if_expired() {
-    let tid = KILL_TID.load(Ordering::Relaxed);
-    if tid != 0 && current().id().as_u64() == tid {
-        KILL_TID.store(0, Ordering::Relaxed);
-        do_exit(137, true);
+    let me = current().id().as_u64();
+    for slot in 0..MAX_KILL_TIDS {
+        if KILL_TIDS[slot].load(Ordering::Relaxed) == me {
+            KILL_TIDS[slot].store(0, Ordering::Relaxed);
+            do_exit(137, true);
+        }
+    }
+}
+
+fn clear_kill_tids() {
+    for slot in 0..MAX_KILL_TIDS {
+        KILL_TIDS[slot].store(0, Ordering::Relaxed);
     }
 }
