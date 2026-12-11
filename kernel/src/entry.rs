@@ -37,6 +37,7 @@ pub fn init(script: &str, envs: &[String]) {
     axtask::register_timer_callback(|_| {
         crate::syscall::check_stuck_syscall();
         crate::syscall::check_stuck_trap();
+        crate::syscall::check_stuck_task();
         crate::task::case_deadline::check();
     });
 

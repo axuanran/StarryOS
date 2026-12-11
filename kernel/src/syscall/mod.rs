@@ -72,6 +72,49 @@ pub fn check_stuck_trap() {
     }
 }
 
+/// Last task seen running kernel code, and for how many ticks.
+static STUCK_TASK: AtomicU64 = AtomicU64::new(0);
+static STUCK_TASK_TICKS: AtomicU64 = AtomicU64::new(0);
+
+/// Retires a task that has been executing kernel code without interruption for a
+/// long time. Such a task is stuck in a spin loop (STAGES.md 74-83): it never returns
+/// to user mode, so signals cannot reach it, and it never reaches the user-mode exit
+/// check point either. The only way out is to remove it from the scheduler.
+pub fn check_stuck_task() {
+    use crate::task::AsThread;
+
+    let curr = axtask::current();
+    if curr.is_idle() {
+        return;
+    }
+    let in_kernel = curr
+        .try_as_thread()
+        .and_then(|t| {
+            t.time
+                .try_borrow()
+                .ok()
+                .map(|tm| tm.state() == crate::task::TimerState::Kernel)
+        })
+        .unwrap_or(false);
+    if !in_kernel {
+        STUCK_TASK_TICKS.store(0, Ordering::Relaxed);
+        return;
+    }
+    let tid = curr.id().as_u64();
+    if STUCK_TASK.load(Ordering::Relaxed) != tid {
+        STUCK_TASK.store(tid, Ordering::Relaxed);
+        STUCK_TASK_TICKS.store(0, Ordering::Relaxed);
+        return;
+    }
+    let ticks = STUCK_TASK_TICKS.fetch_add(1, Ordering::Relaxed) + 1;
+    // 10 ms per tick, so 6000 ticks is about a minute of uninterrupted kernel code.
+    if ticks > 6000 {
+        STUCK_TASK_TICKS.store(0, Ordering::Relaxed);
+        warn!("task {tid} stuck in kernel for {}s, removing it from the scheduler", ticks / 100);
+        axtask::force_remove_current();
+    }
+}
+
 /// Called once per second from the timer tick handler.
 pub fn check_stuck_syscall() {
     let sysno = CUR_SYSNO.load(Ordering::Relaxed);

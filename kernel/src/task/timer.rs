@@ -135,7 +135,7 @@ impl ITimer {
 }
 
 /// Represents the state of the timer.
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TimerState {
     /// Fallback state.
     None,
@@ -201,6 +201,11 @@ impl TimeManager {
     }
 
     /// Updates the timer state.
+    /// Returns whether the task is currently executing user or kernel code.
+    pub fn state(&self) -> TimerState {
+        self.state
+    }
+
     pub fn set_state(&mut self, state: TimerState) {
         self.state = state;
     }

@@ -213,6 +213,15 @@ pub fn set_current_affinity(cpumask: AxCpuMask) -> bool {
 
 /// Current task gives up the CPU time voluntarily, and switches to another
 /// ready task.
+/// Marks the current task as blocked forever and reschedules away from it.
+///
+/// This is the last resort for a task that is stuck spinning inside the kernel: it
+/// cannot be killed (it never returns to user mode for signal delivery) and it
+/// cannot exit (it never reaches the exit check point).
+pub fn force_remove_current() {
+    current_run_queue::<NoPreemptIrqSave>().force_remove_current();
+}
+
 pub fn yield_now() {
     current_run_queue::<NoPreemptIrqSave>().yield_current()
 }

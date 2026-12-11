@@ -354,7 +354,7 @@ impl TaskInner {
     }
 
     #[inline]
-    pub(crate) const fn is_idle(&self) -> bool {
+    pub const fn is_idle(&self) -> bool {
         self.is_idle
     }
 

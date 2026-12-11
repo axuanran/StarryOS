@@ -289,6 +289,19 @@ impl<G: BaseGuard> CurrentRunQueueRef<'_, G> {
     /// Yield the current task and reschedule.
     /// This function will put the current task into this run queue with `Ready` state,
     /// and reschedule to the next task on this run queue.
+    /// Marks the current task as blocked forever (nobody will ever wake it) and
+    /// reschedules. Used to retire a task that is stuck inside the kernel, where
+    /// neither a signal nor do_exit can reach it (STAGES.md 45-83).
+    pub fn force_remove_current(&mut self) {
+        let curr = &self.current_task;
+        if curr.is_idle() {
+            return;
+        }
+        if curr.transition_state(TaskState::Running, TaskState::Blocked) {
+            self.inner.resched();
+        }
+    }
+
     pub fn yield_current(&mut self) {
         let curr = &self.current_task;
         trace!("task yield: {}", curr.id_name());
