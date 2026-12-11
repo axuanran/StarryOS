@@ -47,7 +47,7 @@ pub fn status() -> (i32, u64) {
 /// where do_exit does not take effect, see STAGES.md 46).
 pub fn check() {
     let pid = TARGET_PID.load(Ordering::Relaxed);
-    if pid == 0 || KILL_TIDS[0].load(Ordering::Relaxed) != 0 {
+    if pid == 0 {
         return;
     }
     let now = axhal::time::monotonic_time_nanos();
@@ -58,7 +58,12 @@ pub fn check() {
         // A case that forks leaves children behind, and it is those children that
         // keep spinning (observed: close_range01/02). Kill the whole process group.
         let pgid = data.proc.group().pgid();
-        warn!("case deadline: pid {pid} (pgid {pgid}) exceeded its deadline");
+        static LAST_WARN: AtomicU64 = AtomicU64::new(0);
+        if now.saturating_sub(LAST_WARN.load(Ordering::Relaxed)) > 5_000_000_000 {
+            LAST_WARN.store(now, Ordering::Relaxed);
+            warn!("case deadline: pid {pid} (pgid {pgid}) exceeded its deadline");
+        }
+        clear_kill_tids();
         let mut slot = 0;
         for p in super::processes() {
             if p.proc.group().pgid() != pgid {
@@ -80,7 +85,8 @@ pub fn check() {
             }
         }
     }
-    TARGET_PID.store(0, Ordering::Relaxed);
+    // Deliberately keep TARGET_PID armed: if the case or one of its children is
+    // still alive, the next tick fires again. A single shot was not enough.
 }
 
 /// Called from the user task loop: exits the task if its deadline expired.
