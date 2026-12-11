@@ -222,6 +222,11 @@ run_ltp_group() {
         ran=$((ran + 1))
         if [ $((ran % 25)) -eq 0 ]; then
             echo "STATS-before cases=$ran $("$BB" cat /proc/starry_stats 2>/dev/null | "$BB" tr '\n' ' ')"
+            kill_stray_children
+            # Arm the kernel deadline for the leftovers here, while the machine is
+            # still healthy: sweeping only at group end does not work because the
+            # spinners starve this shell before it can arm anything (STAGES.md 67).
+            sweep_with_deadlines
             if [ -f /STARRY_FORKPROBE ]; then
                 echo "FORKPROBE-$ran: $(cd "$dir" && ./lmbench_all lat_proc -P 1 fork 2>&1 | tail -1)"
             fi
