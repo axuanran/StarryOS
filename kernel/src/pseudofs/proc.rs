@@ -379,16 +379,22 @@ fn builder(fs: Arc<SimpleFs>) -> DirMaker {
             use core::sync::atomic::Ordering;
             let (sets, pops) = crate::task::alarm_stats();
             let kspace_size = axmm::kernel_aspace().lock().size();
+            let ((alloc_ns, alloc_n), (dealloc_ns, dealloc_n)) =
+                crate::mm::frame_alloc_stats();
             Ok(format!(
                 "tasks: {}\nprocesses: {}\nzombies: {}\nalarms: {}\n\
                  alarm_sets: {sets}\nalarm_pops: {pops}\n\
-                 forks: {}\nexits: {}\nkspace_size: {kspace_size}\n",
+                 forks: {}\nexits: {}\nkspace_size: {kspace_size}\n\
+                 frame_alloc_us: {}\nframe_alloc_n: {alloc_n}\n\
+                 frame_dealloc_us: {}\nframe_dealloc_n: {dealloc_n}\n",
                 crate::task::tasks().len(),
                 procs.len(),
                 zombies,
                 crate::task::alarm_count(),
                 crate::FORK_COUNT.load(Ordering::Relaxed),
                 crate::EXIT_COUNT.load(Ordering::Relaxed),
+                alloc_ns / 1000,
+                dealloc_ns / 1000,
             ))
         }),
     );

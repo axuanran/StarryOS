@@ -25,11 +25,42 @@ fn divide_page(size: usize, page_size: PageSize) -> usize {
     size >> (page_size as usize).trailing_zeros()
 }
 
+static ALLOC_NS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static ALLOC_CALLS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static DEALLOC_NS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static DEALLOC_CALLS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+/// (total ns, calls) spent in frame allocation and deallocation, so a degrading
+/// physical page allocator is visible instead of being inferred from teardown
+/// times (see STAGES.md stage 31/32).
+pub fn frame_alloc_stats() -> ((u64, u64), (u64, u64)) {
+    use core::sync::atomic::Ordering;
+    (
+        (
+            ALLOC_NS.load(Ordering::Relaxed),
+            ALLOC_CALLS.load(Ordering::Relaxed),
+        ),
+        (
+            DEALLOC_NS.load(Ordering::Relaxed),
+            DEALLOC_CALLS.load(Ordering::Relaxed),
+        ),
+    )
+}
+
 fn alloc_frame(zeroed: bool, size: PageSize) -> AxResult<PhysAddr> {
     let page_size = size as usize;
     let num_pages = page_size / PAGE_SIZE_4K;
+    let t0 = axhal::time::monotonic_time_nanos();
     let vaddr =
         VirtAddr::from(global_allocator().alloc_pages(num_pages, page_size, UsageKind::VirtMem)?);
+    {
+        use core::sync::atomic::Ordering;
+        ALLOC_NS.fetch_add(
+            axhal::time::monotonic_time_nanos().saturating_sub(t0),
+            Ordering::Relaxed,
+        );
+        ALLOC_CALLS.fetch_add(1, Ordering::Relaxed);
+    }
     if zeroed {
         unsafe { core::ptr::write_bytes(vaddr.as_mut_ptr(), 0, page_size) };
     }
@@ -42,7 +73,16 @@ fn dealloc_frame(frame: PhysAddr, align: PageSize) {
     let vaddr = phys_to_virt(frame);
     let page_size: usize = align.into();
     let num_pages = page_size / PAGE_SIZE_4K;
+    let t0 = axhal::time::monotonic_time_nanos();
     global_allocator().dealloc_pages(vaddr.as_usize(), num_pages, UsageKind::VirtMem);
+    {
+        use core::sync::atomic::Ordering;
+        DEALLOC_NS.fetch_add(
+            axhal::time::monotonic_time_nanos().saturating_sub(t0),
+            Ordering::Relaxed,
+        );
+        DEALLOC_CALLS.fetch_add(1, Ordering::Relaxed);
+    }
 }
 
 fn pages_in(range: VirtAddrRange, align: PageSize) -> AxResult<DynPageIter<VirtAddr>> {

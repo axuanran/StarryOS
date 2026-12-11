@@ -969,3 +969,35 @@ Pipe latency: 99993.25 us     （正常 ~146us）
   与销毁路径的量级完全不同，两者互不影响。
 
 ---
+
+## Stage 32 — 分配器不是瓶颈：开销在"逐页 unmap + TLB flush"
+
+- **tag**：`eval-stage-32`
+- **改动**：在 `alloc_frame` / `dealloc_frame` 上加累计计时与计数，并通过
+  `/proc/starry_stats` 暴露 `frame_alloc_us / frame_alloc_n / frame_dealloc_us / frame_dealloc_n`。
+- **实测（musl LTP，每 25 个用例采样）**：
+
+  | 用例 | 累计分配次数 | 平均每次分配 | 平均每次释放 |
+  |---|---|---|---|
+  | 100 | 32,335 | 3.07µs | 1.10µs |
+  | 150 | 1,237,916 | 2.87µs | 1.09µs |
+  | 200 | 1,260,725 | 2.87µs | 1.09µs |
+
+  **分配/释放的单次成本全程恒定（约 3µs / 1.1µs），物理页分配器没有问题。**
+- **但进程销毁仍在变慢**（`aspace drop` 日志）：
+
+  | 观测点 | 区域数 | 销毁耗时 |
+  |---|---|---|
+  | LTP 早期 | 5 | 6.5~8.5ms |
+  | LTP 中期 | 8 | 15~22ms |
+  | 最大值 | 8 | **54.5ms** |
+
+- **定位**：`AddrSpace::clear()` → `areas.clear(&mut pt)` → 每个 backend 的
+  `unmap` → `pt.unmap_region(start, size)`。而 `unmap_region` 的实现是
+  **逐页循环 `unmap(vaddr)`**，每页都要：从根走一遍三级页表 + 归还物理页 + **刷 TLB**。
+  QEMU TCG 下每次 `sfence.vma` 都会让翻译缓存失效，成本远高于内存操作本身。
+  所以销毁耗时 ≈ 页数 × （页表走查 + TLB flush），随进程映射变大而线性增长。
+- **下一步修复方向**：把逐页 unmap 改成**区域级批量 unmap + 区域级一次 TLB flush**
+  （或至少把 flush 延后到区域结束），可望把销毁成本降低一个数量级。
+
+---
