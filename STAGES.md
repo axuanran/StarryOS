@@ -1965,3 +1965,27 @@ Pipe latency: 99993.25 us     （正常 ~146us）
   需要用 gdb 在这两个 fix 之后再采样确认。
 
 ---
+
+## Stage 75 — 反汇编确认：`FD_TABLE` 的**读锁被 4 个读者永久持有**
+
+- **tag**：`eval-stage-75`
+- **方法**：带 `-s` 跑完整 LTP，跑完后连续 5 次采样 PC 并反汇编：
+  ```
+  PC 全部落在 sys_close_range + 434/438（两个修复之后偏移变了，位置未变）
+    0x...abe8: addi s7,s8,112        # 锁地址 = s8 + 112
+    0x...abf0: lr.d.aq a1,(s7)       # 原子读
+    0x...abf4: sc.d a2,a0,(s7)       # 原子写（ll/sc 自旋）
+  a0 = 1   (写标志位)
+  a1 = 4   (锁字当前值：4 个读者)
+  ```
+  **这是标准的自旋锁 ll/sc 获取循环**：我们在申请写锁，而锁被 **4 个读者**持有、始终不释放。
+- **排除项**：`select.rs` 里的 `FD_TABLE.read()` 在阻塞前已经 `drop(fd_table)`，不是它。
+- **结论**：内核里有 **4 处（或 4 次）读锁泄漏**——某个路径取得 `FD_TABLE.read()` 后没有在阻塞/退出前释放。
+  候选位置（`grep FD_TABLE.read()` 的全部出现处）：
+  - `kernel/src/syscall/io_mpx/select.rs:77`（已确认会 drop，排除）
+  - `kernel/src/file/mod.rs` 的 `get_file_like` 等辅助函数（需要逐条检查是否在返回后仍持有守卫）
+  - `clone.rs:250` 的 `FD_TABLE.read()`（fork 时克隆 fd 表）
+- **下一步**：给 `FD_TABLE` 的读锁加"持有时间过长"检测（或在 gdb 里直接检查锁字），
+  找到那 4 个不释放的读者。
+
+---
