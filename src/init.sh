@@ -176,6 +176,7 @@ run_bounded() {
     # stuck case its exit is not reliably reported to this shell's wait, which is
     # what wedged a whole LTP group (STAGES.md 56). A zombie (state Z) or a gone
     # /proc entry means the case is over, and the final `wait` then returns at once.
+    waited=0
     while :; do
         line=""
         { IFS= read -r line < "/proc/$bounded_pid/stat"; } 2>/dev/null
@@ -183,6 +184,14 @@ run_bounded() {
         rest=${line#*) }
         set -- $rest
         [ "$1" = "Z" ] && break
+        waited=$((waited + 1))
+        # Grace period: a case stuck in a kernel spin lock cannot be killed by the
+        # deadline either (STAGES.md 54/74). Give up on it rather than wedging the
+        # whole group -- the group's END marker matters more than one case.
+        if [ "$waited" -gt $((PER_CASE_TIMEOUT + 5)) ]; then
+            echo "LTP: giving up on case pid $bounded_pid after $waited s"
+            break
+        fi
         "$BB" sleep 1
     done
 
