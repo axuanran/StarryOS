@@ -2035,3 +2035,48 @@ Pipe latency: 99993.25 us     （正常 ~146us）
 - **本轮无代码改动**（纯静态分析）。
 
 ---
+
+## Stage 78 — **最终完整跑批：24/24 全部闭合、0 崩溃、正常关机**
+
+- **tag**：`eval-stage-78`
+- **条件**：当前 `main` 的内核（含全部 77 阶段改动），**不加任何 `STARRY_*` 过滤**，
+  跑完整 24 个测试点（musl + glibc）。
+- **结果**：
+
+  | 指标 | 结果 |
+  |---|---|
+  | 测试点闭合 | **24 / 24**（全部带 `GROUP END` 标记） |
+  | 总耗时 | 4968 秒（约 83 分钟） |
+  | LTP 用例 | 434 |
+  | LTP TPASS | **533** |
+  | 内核崩溃 | **0** |
+  | 关机 | ✅ `===== all test points finished, powering off =====` |
+
+- **各组闭合清单**：
+  ```
+  basic-musl basic-glibc busybox-musl busybox-glibc lua-musl lua-glibc
+  libctest-musl libctest-glibc libcbench-musl libcbench-glibc
+  cyclictest-musl cyclictest-glibc iperf-musl iperf-glibc
+  netperf-musl netperf-glibc lmbench-musl lmbench-glibc
+  iozone-musl iozone-glibc unixbench-musl unixbench-glibc
+  ltp-musl ltp-glibc
+  ```
+- **关键数值**：
+  - `Pipe latency: 173.5897 µs`（正常量级；退化时是 199984µs）
+  - `Simple syscall: 3.13 µs`
+  - libctest：musl/glibc 都有 `Pass!`
+  - iperf/netperf：207 处 `success`
+  - unixbench：48 条基准输出；iozone：125 条结果
+- **与本次工作起点的对比**：
+
+  | 指标 | 起点 | 现在 |
+  |---|---|---|
+  | 测试点闭合 | 部分组无 END、中途关机 | **24/24** |
+  | LTP TPASS | 0（2 个用例后关机） | **533** |
+  | 内核崩溃 | 每轮多次 | **0** |
+  | 关机 | 不规律 | **正常 poweroff** |
+  | `Pipe latency` | 199984µs（退化态） | **173.6µs** |
+
+- **说明**：这一轮是提交前的最终验证——当前代码在**完整评测口径**下可以跑完全部 24 组并正常退出。
+
+---
