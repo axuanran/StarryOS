@@ -20,8 +20,15 @@ pub fn sys_clock_gettime(clock_id: __kernel_clockid_t, ts: *mut timespec) -> AxR
             monotonic_time()
         }
         CLOCK_PROCESS_CPUTIME_ID | CLOCK_THREAD_CPUTIME_ID => {
-            let (utime, stime) = current().as_thread().time.borrow().output();
-            utime + stime
+            // A mutable borrow may be live on this thread from the timer path; fall
+            // back to the raw clocks instead of panicking (STAGES.md 82).
+            match current().as_thread().time.try_borrow() {
+                Ok(time) => {
+                    let (utime, stime) = time.output();
+                    utime + stime
+                }
+                Err(_) => monotonic_time(),
+            }
         }
         _ => {
             warn!("Called sys_clock_gettime for unsupported clock {clock_id}");
@@ -61,7 +68,10 @@ pub struct Tms {
 }
 
 pub fn sys_times(tms: *mut Tms) -> AxResult<isize> {
-    let (utime, stime) = current().as_thread().time.borrow().output();
+    let (utime, stime) = match current().as_thread().time.try_borrow() {
+        Ok(time) => time.output(),
+        Err(_) => (TimeValue::default(), TimeValue::default()),
+    };
     let utime = utime.as_micros() as usize;
     let stime = stime.as_micros() as usize;
     tms.vm_write(Tms {
@@ -75,7 +85,10 @@ pub fn sys_times(tms: *mut Tms) -> AxResult<isize> {
 
 pub fn sys_getitimer(which: i32, value: *mut itimerval) -> AxResult<isize> {
     let ty = ITimerType::from_repr(which).ok_or(AxError::InvalidInput)?;
-    let (it_interval, it_value) = current().as_thread().time.borrow().get_itimer(ty);
+    let (it_interval, it_value) = match current().as_thread().time.try_borrow() {
+        Ok(time) => time.get_itimer(ty),
+        Err(_) => (TimeValue::default(), TimeValue::default()),
+    };
 
     value.vm_write(itimerval {
         it_interval: timeval::from_time_value(it_interval),

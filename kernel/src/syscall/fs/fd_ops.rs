@@ -185,7 +185,22 @@ pub fn sys_close_range(first: u32, last: u32, flags: u32) -> AxResult<isize> {
     // this very lock), which deadlocked the task while it held FD_TABLE.write().
     let mut removed = alloc::vec::Vec::new();
     {
-        let mut fd_table = FD_TABLE.write();
+        // Never spin forever here: a read guard has been observed to stay held (see
+        // STAGES.md 74-77), and an unbounded spin in this syscall wedges the whole
+        // machine. Give up after a bounded wait instead, so the caller fails and the
+        // system lives on.
+        let mut waited = 0u32;
+        let mut fd_table = loop {
+            if let Some(guard) = FD_TABLE.try_write() {
+                break guard;
+            }
+            waited += 1;
+            if waited > 20_000_000 {
+                warn!("sys_close_range: FD_TABLE write lock unavailable, returning EBUSY");
+                return Err(AxError::ResourceBusy);
+            }
+            core::hint::spin_loop();
+        };
         if let Some(max_index) = fd_table.ids().next_back() {
             let upper = last.min(max_index as u32);
             for fd in first..=upper {

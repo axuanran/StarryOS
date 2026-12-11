@@ -59,8 +59,17 @@ struct Rusage {
 
 impl Rusage {
     fn from_thread(thread: &Thread) -> Self {
-        let (utime, stime) = thread.time.borrow().output();
-        Self { utime, stime }
+        // `time` may be mutably borrowed by the timer path on this very thread
+        // (poll_timer/set_timer_state hold a borrow while delivering a signal), and a
+        // plain borrow() panicked with "RefCell already mutably borrowed", killing the
+        // whole run (STAGES.md 82). Reporting zero for that moment is harmless.
+        match thread.time.try_borrow() {
+            Ok(time) => {
+                let (utime, stime) = time.output();
+                Self { utime, stime }
+            }
+            Err(_) => Self::default(),
+        }
     }
 
     fn collate(mut self, other: Rusage) -> Self {

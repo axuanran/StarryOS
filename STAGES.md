@@ -2154,3 +2154,35 @@ docker run --rm -v /tmp/any-name:/wb <image> bash -lc '
 全部正常。
 
 ---
+
+## Stage 82 — 两处会导致整轮崩溃/卡死的防御性修复
+
+- **tag**：`eval-stage-82`
+- **背景**：Stage 81 打包后做端到端验证时，跑批在 `ebizzy` 用例处**panic**终止：
+  ```
+  panicked at kernel/src/syscall/resources.rs:62:42:
+  RefCell already mutably borrowed
+  ```
+  同一轮日志里还有 `yield slow: 199785us (went_idle=false)`（退化仍在）。
+
+### 修复一：`getrusage` / `times` / `clock_gettime` 的 RefCell 重入 panic
+
+`Rusage::from_thread` 用的是 `thread.time.borrow()`。而计时器路径
+（`poll_timer` / `set_timer_state`）会用 `try_borrow_mut()` 持有**可变借用**并回调投递信号，
+一旦 `getrusage` 在这个窗口内被调用，`borrow()` 直接 panic，**整机停机**。
+改为 `try_borrow()`，失败时返回零值（对 rusage 统计无害）。同类风险的
+`sys_times`、`sys_getitimer`、`CLOCK_PROCESS_CPUTIME_ID` 一并改为回退值。
+
+### 修复二：`close_range` 抢不到锁时不再无限自旋
+
+`sys_close_range` 需要 `FD_TABLE` 的写锁，而 Stage 74~77 已确认该锁可能被一个读守卫
+长期持有（泄漏/ABBA）。原来是**无界自旋**，会把整机拖死。现在改为有界自旋
+（2000 万次 `spin_loop`）后**返回 EBUSY**并打日志，让调用方失败、系统存活。
+
+### 现状
+
+- 这两处修复都消除了"整机崩溃/卡死"这一级别的风险；
+- 但**性能退化本身仍在**（`yield slow: 199785us`），根因仍是那个未释放的读守卫。
+- 下一步：用 gdb 在退化态下遍历任务的内核栈，找出持有 `FD_TABLE.read()` 却不释放的任务。
+
+---
