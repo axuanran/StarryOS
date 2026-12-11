@@ -2116,3 +2116,41 @@ Pipe latency: 99993.25 us     （正常 ~146us）
 - **代价**：被放弃的进程仍会在后台自旋，使后续用例变慢；但它不再阻塞整组。
 
 ---
+
+## Stage 81 — 按官方提交要求打包：可离线构建、隐藏目录无关、任意目录名可用
+
+对照赛方《提交注意事项》，逐条核对并修掉三处会导致**评测机构建失败**的问题：
+
+| 官方要求 | 我们的处理 |
+|---|---|
+| 根目录必须有 Makefile，`make all` 生成 ELF 的 `kernel-rv` | ✅ 原本就满足（`scripts/mk-kernel-elf.py` 负责把 p_paddr 改到 0x80200000） |
+| 第三方库要**以源码形式放在项目中** | ✅ `cargo vendor --locked` 把 **343 个 crate** 全部 vendor 到 `vendor-deps/`（152 MB） |
+| clone 会**过滤隐藏目录**（如 `.cargo`） | ✅ 配置放在可见的 `cargo-config.toml`，由 Makefile 每次构建时生成 `.cargo/config.toml` |
+| 不应直接提交二进制 | ✅ 只提交源码；`kernel-rv`、`*.img` 等均在 `.gitignore` 中 |
+| 运行完应主动关机 | ✅ 已有（`powering off`） |
+
+### 实际修掉的三个问题
+
+1. **依赖未 vendor** → 评测机无网络时会在线下载依赖导致"评测时间过长"。已全部 vendor。
+2. **vendored crate 内嵌 `.cargo` 目录**（`aarch64-cpu-ext`、`acpi`、`bytemuck`、`rust_decimal`、
+   `sbi-rt`、`some-serial`）→ 会被 clone 过滤掉，导致 checksum 校验失败。
+   已删除这些目录并同步清理各自的 `.cargo-checksum.json` 条目。
+3. **`.gitattributes` 会把 vendored 源码的 CRLF 归一化成 LF** → 同样破坏 checksum。
+   已对 `vendor-deps/**` 与 `vendor/**` 设置 `-text -eol`，并重新入库以修正已有 blob。
+4. **根 Makefile 硬编码了 `workspace_$(ARCH)-qemu-virt.elf`** → 只有仓库目录恰好叫 `workspace`
+   时才能构建；评测机 clone 到其它名字会在最后一步
+   `FileNotFoundError: '/wb/workspace_riscv64-qemu-virt.elf'` 失败。
+   已改为使用与 `make/Makefile` 相同的 `APP_NAME`（目录名）。
+
+### 验证方式（模拟评测机）
+
+```bash
+git clone <repo> /tmp/any-name            # 任意目录名
+docker run --rm -v /tmp/any-name:/wb <image> bash -lc '
+  cd /wb && CARGO_HOME=/tmp/empty CARGO_NET_OFFLINE=true make all'
+# -> kernel-rv is ready
+```
+并且用该 `kernel-rv` 实际启动 QEMU 跑测试点，`GROUP START` / `GROUP END` / `powering off`
+全部正常。
+
+---
