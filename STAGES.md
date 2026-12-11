@@ -1634,3 +1634,29 @@ Pipe latency: 99993.25 us     （正常 ~146us）
 - **本轮无代码改动**，只做接口验证与结论记录。
 
 ---
+
+## Stage 60 — **关键修正**：按进程组清除会杀掉 runner 自己；改为"清除进程及其后代"
+
+- **tag**：`eval-stage-60`
+- **发现**：写了一个最小复现程序 `hangpar`（父进程 fork 一个空转子进程后 `waitpid` 永久阻塞，
+  正是"用例 fork 子进程并等待"的模型），并打印了超时目标的 **pgid**：
+  ```
+  case deadline: pid 26 (pgid 7) exceeded its deadline
+  ```
+  **pgid = 7 = shell 自己**。原因是：**非交互 shell 的后台作业不会创建新进程组**
+  （没有 job control），所以 `( cd ... && exec case ) &` 的 pgid 与 runner 相同。
+  ⇒ Stage 58 的"按进程组清除"会**把 runner 连同整组一起杀掉**，这就是那一轮卡死的真正原因。
+- **修正**（`kernel/src/task/case_deadline.rs`）：改为**按父子关系**收集目标，
+  即"该进程 + 它的所有后代"（沿 `Process::parent()` 向上追溯，深度上限 8），
+  不再使用 pgid。
+- **验证**（`hangpar` 最小复现，2 秒超时）：
+  ```
+  WRAPPER=26               # 父进程（等子进程）
+  PARENT=26 CHILD=28       # 28 是空转子进程
+  case deadline: pid 26 exceeded its deadline
+  CHECK_ALIVE              # shell 存活
+  （之后 /proc 里已无 hangpar 进程）
+  ```
+  **父进程 26 与其子进程 28 都被清除，而 shell 安然无恙。**
+
+---

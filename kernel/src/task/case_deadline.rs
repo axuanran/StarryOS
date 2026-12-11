@@ -55,18 +55,20 @@ pub fn check() {
         return;
     }
     if let Ok(data) = super::get_process_data(pid as u32) {
-        // A case that forks leaves children behind, and it is those children that
-        // keep spinning (observed: close_range01/02). Kill the whole process group.
+        // Kill the case and its descendants -- but NOT by process group: a
+        // background job of a non-interactive shell shares the shell's group, so a
+        // group sweep would kill the runner itself (observed in STAGES.md 60).
         let pgid = data.proc.group().pgid();
+        let _ = pgid;
         static LAST_WARN: AtomicU64 = AtomicU64::new(0);
         if now.saturating_sub(LAST_WARN.load(Ordering::Relaxed)) > 5_000_000_000 {
             LAST_WARN.store(now, Ordering::Relaxed);
-            warn!("case deadline: pid {pid} (pgid {pgid}) exceeded its deadline");
+            warn!("case deadline: pid {pid} exceeded its deadline");
         }
         clear_kill_tids();
         let mut slot = 0;
         for p in super::processes() {
-            if p.proc.group().pgid() != pgid {
+            if !is_self_or_descendant(&p, pid as u32, 0) {
                 continue;
             }
             for tid in p.proc.threads() {
@@ -74,9 +76,6 @@ pub fn check() {
                     KILL_TIDS[slot].store(tid as u64, Ordering::Relaxed);
                     slot += 1;
                 }
-                // The flag handles a user-mode spinner at its next trap; the signal
-                // wakes a task blocked inside a syscall (which never returns to the
-                // loop by itself).
                 let _ = super::send_signal_to_thread(
                     None,
                     tid,
@@ -103,5 +102,32 @@ pub fn exit_if_expired() {
 fn clear_kill_tids() {
     for slot in 0..MAX_KILL_TIDS {
         KILL_TIDS[slot].store(0, Ordering::Relaxed);
+    }
+}
+
+/// Returns true if `p` is `target` or one of its descendants.
+fn is_self_or_descendant(
+    p: &alloc::sync::Arc<super::ProcessData>,
+    target: u32,
+    depth: usize,
+) -> bool {
+    if p.proc.pid() == target {
+        return true;
+    }
+    if depth > 8 {
+        return false;
+    }
+    match p.proc.parent() {
+        Some(parent) => {
+            if parent.pid() == target {
+                true
+            } else {
+                match super::get_process_data(parent.pid()) {
+                    Ok(pp) => is_self_or_descendant(&pp, target, depth + 1),
+                    Err(_) => false,
+                }
+            }
+        }
+        None => false,
     }
 }
