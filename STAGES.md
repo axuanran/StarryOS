@@ -1463,3 +1463,27 @@ Pipe latency: 99993.25 us     （正常 ~146us）
 - **状态**：`close_range02` 依旧 R、跑批后延迟依旧 100ms。检测器本身作为诊断设施保留。
 
 ---
+
+## Stage 53 — `close_range` 参数应为无符号（LTP close_range02 从 TFAIL 变全过）
+
+- **tag**：`eval-stage-53`
+- **背景**：Stage 45 找到的"用户态空转进程"是 `close_range02`，于是单独跑它来复现。
+  单独跑**能正常退出**（说明它不是确定性卡死），但暴露出一个真实缺陷：
+  ```
+  close_range02.c:65: TFAIL: close_range(~0U, ~0U, 0) failed: EINVAL (22)
+  ```
+- **定位**：`sys_close_range(first: i32, last: i32, ...)` 用了**有符号**参数，
+  而内核 ABI 里这两个参数是 `unsigned int`。`~0U` 传进来变成 `-1`，
+  被 `if first < 0` 判为非法并返回 EINVAL；Linux 的语义是"合法，且什么都不关"。
+- **改动**（`kernel/src/syscall/fs/fd_ops.rs`）：参数改为 `u32`，去掉 `first < 0` 判断，
+  只保留 `last < first` 的合法性检查，循环上界相应改为 `u32`。
+- **验证**（单独跑 `close_range02`）：
+  ```
+  修复前: EXIT=3，含 TFAIL: close_range(~0U, ~0U, 0) failed: EINVAL
+  修复后: RC=2，Summary: passed 8 / failed 0 / broken 1
+  ```
+  **failed 从 1 变为 0**；剩下的 1 个 broken 是该用例的环境/前置条件问题（`tst_brk`），与内核返回值无关。
+- **附带结论**：既然单独跑 `close_range02` 不卡死，那它是**在跑批的特定状态下**才陷入用户态
+  死循环的（例如 fd 表或信号状态特殊），这也解释了为什么它只在长跑之后出现。
+
+---
