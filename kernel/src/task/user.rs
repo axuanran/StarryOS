@@ -40,27 +40,6 @@ pub fn new_user_task(name: &str, mut uctx: UserContext, set_child_tid: usize) ->
                         }
                     }
                     ReturnReason::Interrupt => {}
-                    ReturnReason::PageFault(addr, flags) => {
-                        if !thr.proc_data.aspace.lock().handle_page_fault(addr, flags) {
-                            info!(
-                                "{:?}: segmentation fault at {:#x} {:?}",
-                                thr.proc_data.proc, addr, flags
-                            );
-                            raise_signal_fatal(SignalInfo::new_kernel(Signo::SIGSEGV))
-                                .expect("Failed to send SIGSEGV");
-                        }
-                    }
-                    ReturnReason::Interrupt => {
-                        // Rate-limited: proves whether a timer tick returns to this
-                        // loop at all (signal checks live here, see STAGES.md 48).
-                        use core::sync::atomic::{AtomicU64, Ordering};
-                        static LAST: AtomicU64 = AtomicU64::new(0);
-                        let now = axhal::time::monotonic_time_nanos();
-                        if now.saturating_sub(LAST.load(Ordering::Relaxed)) > 1_000_000_000 {
-                            LAST.store(now, Ordering::Relaxed);
-                            warn!("return-to-loop: Interrupt reason observed");
-                        }
-                    }
                     #[allow(unused_labels)]
                     ReturnReason::Exception(exc_info) => 'exc: {
                         // TODO: detailed handling

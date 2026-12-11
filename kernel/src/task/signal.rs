@@ -13,6 +13,16 @@ pub fn check_signals(
     uctx: &mut UserContext,
     restore_blocked: Option<SignalSet>,
 ) -> bool {
+    // `check_signals` in starry-signal takes a cached "maybe has signal" fast
+    // path; a process-directed SIGKILL has been observed to stay pending there
+    // without ever being dequeued, leaving an unkillable user-mode spinner that
+    // burns the CPU (STAGES.md 45-48). Check the process queue explicitly: this
+    // runs in task context, so exiting is safe.
+    if thr.signal.process().pending().has(Signo::SIGKILL) {
+        warn!("delivering process-directed SIGKILL to {}", current().id_name());
+        do_exit(137, true);
+    }
+
     let Some((sig, os_action)) = thr.signal.check_signals(uctx, restore_blocked) else {
         return false;
     };
