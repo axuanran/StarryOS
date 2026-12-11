@@ -276,7 +276,7 @@ kill_stray_children() {
         rest=${line#*) }
         set -- $rest
         case "$2" in
-            2|"$me") kill -9 "$pid" 2>/dev/null ;;
+            7|2|"$me") kill -9 "$pid" 2>/dev/null ;;
         esac
     done
 }
@@ -299,7 +299,7 @@ sweep_with_deadlines() {
         rest=${line#*) }
         set -- $rest
         case "$2" in
-            2|"$me")
+            7|2|"$me")
                 echo "$pid 1500" > /proc/starry_case 2>/dev/null
                 "$BB" sleep 1
                 ;;
