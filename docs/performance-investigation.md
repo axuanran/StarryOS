@@ -170,3 +170,49 @@ pid=7     name=busybox       state=S ppid=0      <-- init shell
 | `yield slow` 日志 | `vendor/axtask/src/run_queue.rs` | yield 耗时与是否进 idle |
 | 卡死 syscall 检测 | `kernel/src/syscall/mod.rs` | 某任务在同一 syscall 停留过久 |
 | `/STARRY_*` 开关 | `src/init.sh` | ONLY/DIRS/DEBUG/NOPOWEROFF/FORKPROBE/SHORTLTP 等 |
+
+## 9. 后续尝试（`eval-stage-48` ~ `eval-stage-49`）
+
+定位到"用户态空转进程收不到 SIGKILL"之后，又做了两轮尝试，结论如下。
+
+### 9.1 时钟中断确实会返回内核循环（`eval-stage-48`）
+
+在用户循环的 `ReturnReason::Interrupt` 分支加日志，跑纯用户态忙循环：
+
+```
+return-to-loop: Interrupt
+LOOP_DONE
+```
+
+所以"用户态循环永不回到内核、因此永远收不到信号"这个推论**不成立**——中断会返回
+Rust 循环，而循环在每次返回后都会调用 `while check_signals(...) {}`。
+
+### 9.2 进程级 SIGKILL 兜底能补一部分，但没杀掉这一个（`eval-stage-49`）
+
+在 kernel 的 `check_signals` 入口显式检查**进程级**挂起队列里的 SIGKILL 并 `do_exit`：
+
+```
+cases: 281    fallback: 63
+pid=61880 name=close_range02 state=R ppid=7     <-- 仍在运行
+Pipe latency: 99992.63 us                       <-- 仍未恢复
+```
+
+兜底确实杀掉了 63 个任务，但那一个空转进程依然存活。
+
+### 9.3 已排除的两个可能（本轮）
+
+| 检查 | 结果 |
+|---|---|
+| 收割器字段解析是否命中（`ppid == $$`） | **命中**（用真实 stat 行离线验证：`$2=7`，shell pid 也是 7） |
+| `kill` 是否被调用 | **被调用**（`sys_kill → send_signal_to_process → ProcessSignalManager::send_signal`） |
+
+所以剩下的是 `send_signal` 的入队/唤醒语义（例如所有线程都屏蔽该信号时返回 `None`，
+信号只留在进程队列里而没有唤醒任何线程），需要在退化态现场打印它的返回值才能定论。
+
+## 10. 结语
+
+这个问题的**分数影响已被完全消除**（`eval-stage-19`），而根治它需要继续在
+"信号投递 + 用户态抢占"这条路径上做结构性改动。本报告把已经确认的事实、
+被推翻的假设、以及剩余的两个具体怀疑点全部记录在案，后续接手的人可以从
+`eval-stage-49` 直接继续。
+
