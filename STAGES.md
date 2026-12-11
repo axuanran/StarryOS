@@ -1938,3 +1938,30 @@ Pipe latency: 99993.25 us     （正常 ~146us）
   这是一个**与死锁无关的独立问题**，需要在带 `-s` 的跑批里用 gdb 直接观察它们的 PC。
 
 ---
+
+## Stage 74 — **gdb 定位到残留进程的真身**：它们卡在 `sys_close_range` 里自旋等锁
+
+- **tag**：`eval-stage-74`
+- **方法**：带 `-s` 跑完整 LTP，跑完后用 gdb 连续 5 次采样 PC：
+  ```
+  PC=0xffffffc08022db14
+  starry_kernel::syscall::fs::fd_ops::sys_close_range + 444
+    -> core::sync::atomic::atomic_compare_exchange_weak
+    -> core::core_arch::riscv_shared::pause
+  ```
+  **5 次采样全部命中同一处。** 也就是说：
+  - 那两个"用户态空转进程"其实是在**内核里自旋等锁**；
+  - 这解释了此前所有矛盾：状态 R（在跑）、不进 syscall 记录（它在一个 syscall 里没返回）、
+    `kill -9` 无效（从不返回用户态）、内核截止时间无效（走不到退出检查点）。
+- **代码审查找到两处可能造成死锁的地方**（`kernel/src/syscall/fs/fd_ops.rs`）：
+  1. `CLOSE_RANGE_UNSHARE` 分支里的
+     `old_files.write().clone_from(old_files.read().deref())`
+     —— **持有写锁时又读同一把锁，单 CPU 上必然自死锁**。
+     已改为把写锁加在**新**表上（`guard.deref_mut().write().clone_from(old_files.read())`）；
+  2. 关闭描述符在 **持有 `FD_TABLE.write()` 期间** 进行，关闭路径可能再取同一把锁。
+     已改为先把描述符摘到 `Vec` 里，**释放锁之后再 drop**。
+- **验证**：`close_range01`/`close_range02` 单独运行正常退出；
+  但完整跑批后两个残留**仍然存在**（`lat_pipe` 199976µs），说明还有第三个自旋点，
+  需要用 gdb 在这两个 fix 之后再采样确认。
+
+---

@@ -168,24 +168,38 @@ pub fn sys_close_range(first: u32, last: u32, flags: u32) -> AxResult<isize> {
         let curr = current();
         let mut scope = curr.as_thread().proc_data.scope.write();
         let mut guard = FD_TABLE.scope_mut(&mut scope);
+        // Give this scope a private copy of the table it had before. The write
+        // guard must go to the *new* table: locking `old_files` for writing and
+        // then reading it again in the same expression deadlocked the task on a
+        // single CPU (found with gdb, STAGES.md 74).
         let old_files = mem::take(guard.deref_mut());
-        old_files.write().clone_from(old_files.read().deref());
+        guard
+            .deref_mut()
+            .write()
+            .clone_from(old_files.read().deref());
     }
 
     let cloexec = flags.contains(CloseRangeFlags::CLOEXEC);
-    let mut fd_table = FD_TABLE.write();
-    if let Some(max_index) = fd_table.ids().next_back() {
-        let upper = last.min(max_index as u32);
-        for fd in first..=upper {
-            if cloexec {
-                if let Some(f) = fd_table.get_mut(fd as _) {
-                    f.cloexec = true;
+    // Take the descriptors out first and drop them *after* releasing the table
+    // lock: closing a file can take other locks (and has been observed to spin on
+    // this very lock), which deadlocked the task while it held FD_TABLE.write().
+    let mut removed = alloc::vec::Vec::new();
+    {
+        let mut fd_table = FD_TABLE.write();
+        if let Some(max_index) = fd_table.ids().next_back() {
+            let upper = last.min(max_index as u32);
+            for fd in first..=upper {
+                if cloexec {
+                    if let Some(f) = fd_table.get_mut(fd as _) {
+                        f.cloexec = true;
+                    }
+                } else if let Some(f) = fd_table.remove(fd as _) {
+                    removed.push(f);
                 }
-            } else {
-                fd_table.remove(fd as _);
             }
         }
     }
+    drop(removed);
 
     Ok(0)
 }
