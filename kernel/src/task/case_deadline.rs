@@ -113,6 +113,15 @@ pub fn check() {
                 {
                     KILL_TIDS[slot].store(tid, Ordering::Relaxed);
                 }
+                // A task blocked inside the kernel never reaches the user loop, so
+                // the deadline flag alone cannot retire it. Mark the thread as
+                // exiting as well: the user loop breaks on pending_exit() the moment
+                // it wakes for any reason, and the SIGKILL below makes it wake.
+                if let Ok(task) = super::get_task(tid as u32)
+                    && let Some(thr) = task.try_as_thread()
+                {
+                    thr.set_exit();
+                }
                 let _ = super::send_signal_to_thread(
                     None,
                     tid as u32,
