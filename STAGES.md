@@ -2009,3 +2009,29 @@ Pipe latency: 99993.25 us     （正常 ~146us）
   或在 gdb 里读 `s8`（`s7 = s8 + 112` 给出锁地址）后用 `info symbol` 反查它属于哪张表。
 
 ---
+
+## Stage 77 — 锁顺序审计：主要路径顺序一致，ABBA 不在这几把锁之间
+
+- **tag**：`eval-stage-77`
+- **目的**：既然观测到"一个读守卫长期持有 `FD_TABLE`"，先排除最简单的可能——ABBA 锁顺序反转。
+- **审计结果**（`proc_data.scope` / `FD_TABLE` / `FS_CONTEXT`）：
+
+  | 位置 | 取锁顺序 |
+  |---|---|
+  | `entry.rs:96`（初始化 stdio） | scope → FD_TABLE |
+  | `fd_ops.rs:169`（CLOSE_RANGE_UNSHARE） | scope → FD_TABLE |
+  | `clone.rs:243`（fork 的 fd 表复制） | scope → FD_TABLE → FS_CONTEXT |
+  | `file/mod.rs:205`（add_file_like） | 只取 FD_TABLE |
+  | `select.rs:77` | 取 FD_TABLE，**阻塞前已释放** |
+  | `get_file_like` | 临时守卫，表达式结束即释放 |
+
+  **没有发现反序路径**，所以这不是简单的 ABBA。
+- **新的怀疑方向**：读守卫被**带出了作用域**——例如跨 `.await` / `block_on`、
+  或在提前 `return` 时守卫的生命周期被编译器延长（Rust 的临时值存活到语句末尾，
+  在 `let x = lock.read().foo()?;` 这类写法里尤其容易误判）。
+- **验证方法**（下一步）：把 `FD_TABLE.read()` 的每一处改成显式的
+  `{ let g = FD_TABLE.read(); ... }` 作用域块，或在守卫上包一层带 Drop 计数的 wrapper，
+  统计"未释放的读守卫数"，再跑一轮对比。
+- **本轮无代码改动**（纯静态分析）。
+
+---
