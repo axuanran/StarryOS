@@ -33,7 +33,7 @@ echo
 # the machine is switched off afterwards, which is what the grader expects.
 
 # Seconds a single LTP case may run before it is killed.
-PER_CASE_TIMEOUT=60
+PER_CASE_TIMEOUT=15
 
 # The tickers below append "." plus a newline and busybox `sleep 1` runs at
 # 0.6-1.0 s, so one tick is ~2 bytes and roughly 0.8 s of wall-clock time:
