@@ -1613,3 +1613,24 @@ Pipe latency: 99993.25 us     （正常 ~146us）
   这一条需要在退化态现场读 `/proc/starry_case` 的内容才能确认。
 
 ---
+
+## Stage 59 — `/proc/starry_case` 机制验证：arm 生效、重新 arm 生效、清除生效
+
+- **tag**：`eval-stage-59`
+- **做法**：不跑 LTP，直接用调试 shell 模拟 runner 的写入序列：
+  ```
+  /spin & p=$!            # 纯用户态死循环
+  echo "$p 4000" > /proc/starry_case   -> READ1=[26 3937]
+  echo "99999 4000" > /proc/starry_case -> READ2=[99999 3936]
+  echo "0 0" > /proc/starry_case        -> READ3=[0 0]
+  ```
+  **`$!` 正常、arm 正常、重新 arm 正常、清除正常** —— 接口层面没有任何问题。
+- **因此 Stage 58 里"卡住时只有 1 次超时日志"的原因不在接口**，而在于：
+  第一次触发后 `get_process_data(pid)` 失败（进程已被杀掉），于是不再进入告警分支，
+  `TARGET_PID` 就一直保持"已武装但目标不存在"的状态。
+- **剩余的唯一疑点**：用例被杀掉后，runner 的轮询循环为什么没有看到 `Z`——
+  这说明 `kill` 只杀掉了部分线程/进程，原 pid 对应的 `/proc` 条目仍在且状态不是 Z。
+  需要在卡住的现场读 `/proc/<pid>/stat` 的第三字段（state）确认。
+- **本轮无代码改动**，只做接口验证与结论记录。
+
+---
