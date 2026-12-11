@@ -1417,3 +1417,28 @@ Pipe latency: 99993.25 us     （正常 ~146us）
   以及检查收割器的 ppid 解析对这条 stat 行是否真的命中（`ppid=7 == $$`）。
 
 ---
+
+## Stage 51 — 信号投递本身成功；嫌疑转向"陷阱/缺页循环"
+
+- **tag**：`eval-stage-51`
+- **改动**（`kernel/src/task/signal.rs`）：对 SIGKILL 打印
+  `wake_tid`（是否找到要唤醒的线程）与目标进程的线程数。
+- **实测**（musl LTP，跑到第 215 个用例）：
+  ```
+  SIGKILL -> pid 640: wake_tid=Some(640)
+  SIGKILL -> pid 645: wake_tid=Some(645)
+  ...
+  none-deliveries: 0
+  ```
+  **所有 SIGKILL 都成功入队并拿到了要唤醒的线程，0 次失败。**
+- **因此可以排除**：「进程级信号没入队」「没有线程可唤醒」「`send_signal` 返回 None」。
+- **新的（也是最后的）嫌疑**：信号入队并唤醒线程之后，那个线程**从来没有执行到信号检查点**。
+  用户循环里信号检查发生在每次 `uctx.run()` 返回之后，而 `uctx.run()` 只有
+  Syscall / PageFault / Interrupt 三种返回原因。卡死检测只覆盖了 Syscall（一次都没触发），
+  所以最可能是**卡在缺页处理循环里**：反复进入内核、每次处理完立刻又缺页，
+  永远回到不了 `check_signals`。
+  这与它是 `close_range02`（大量内存操作）以及状态恒为 R 相符。
+- **下一步**：把卡死检测从"只记录 syscall"扩展到"记录最近一次陷阱原因
+  （Syscall / PageFault 地址 / Interrupt）与停留时长"，一次跑批即可确认是不是缺页循环。
+
+---

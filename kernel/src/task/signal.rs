@@ -104,7 +104,15 @@ pub fn send_signal_to_process(pid: Pid, sig: Option<SignalInfo>) -> AxResult<()>
     if let Some(sig) = sig {
         let signo = sig.signo();
         info!("Send signal {signo:?} to process {pid}");
-        if let Some(tid) = proc_data.signal.send_signal(sig)
+        let target = proc_data.signal.send_signal(sig);
+        if signo == Signo::SIGKILL {
+            warn!(
+                "SIGKILL -> pid {pid}: wake_tid={:?}, threads={}",
+                target,
+                proc_data.proc.threads().len()
+            );
+        }
+        if let Some(tid) = target
             && let Ok(task) = get_task(tid)
         {
             task.interrupt();
