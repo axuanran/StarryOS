@@ -1133,3 +1133,28 @@ Pipe latency: 99993.25 us     （正常 ~146us）
   以及这个"退化态"到底是哪个计数器/优先级状态被推高了。
 
 ---
+
+## Stage 38 — 调度器代码走读：`yield` 走到 idle 的路径
+
+- **tag**：`eval-stage-38`
+- **走读结论**（`axtask-0.3.0-preview.2` + `axsched-0.3.1`）：
+  ```
+  yield_now()
+    └── yield_current()
+          ├── put_task_with_state(curr, Running, false)   // 置 Ready 并放回运行队列
+          └── resched()
+                ├── pick_next_task()  // axsched: fifo/round_robin 都是 O(1) pop_front
+                └── 若返回 None → 切到 IDLE_TASK
+  ```
+  - 调度算法本身是 O(1)（`ready_queue.pop_front()`）；
+  - 如果选到了自己的任务，`switch_to` 里 `prev_task.ptr_eq(&next_task)` 直接 return，**不会切换**；
+  - **只有 `pick_next_task()` 返回 `None`（运行队列空）时才会切到 idle**，
+    而 idle 任务要等到下一次时钟中断（10ms）才会被唤醒 —— 正好等于观测到的 12~13ms。
+- **因此最可能的情况**：退化态下 `put_task_with_state` 没有把当前任务成功放回运行队列
+  （状态迁移 `Running → Ready` 失败，或者任务被放进了另一个 CPU 的队列），
+  于是 `pick_next_task()` 返回 `None`，CPU 进 idle 睡一个 tick。
+- **下一步（需要 vendor `axtask`）**：在 `resched()` 里加统计——记录
+  `pick_next_task()` 是否返回 `None`、以及当时的运行队列长度；
+  若确认是"队列空导致进 idle"，再查 `transition_state`/`put_task_with_state` 的失败原因。
+
+---
