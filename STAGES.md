@@ -1702,3 +1702,26 @@ Pipe latency: 99993.25 us     （正常 ~146us）
   这需要下一轮的一次 18 分钟跑批。
 
 ---
+
+## Stage 63 — 最终验证：组稳定跑完，但两个空转残留仍未清掉
+
+- **tag**：`eval-stage-63`
+- **结果**：
+  ```
+  t=1061s  cases: 213  kills: 10  -> STARRY_NOPOWEROFF（组正常收尾）
+  跑完后:
+    pid=50174 name=close_range01 state=R ppid=7
+    pid=50185 name=close_range02 state=R ppid=7
+    wait 198836us / lat_pipe 199986us
+  ```
+- **确认成立的部分**：LTP 组连续三轮都能跑完（213 用例、10 次内核超时），
+  **卡死问题已解决**，runner 也存活。
+- **未解决**：这两个 `close_range01/02` 残留没能被清理。它们 `ppid=7`（挂在本 shell 下），
+  `reap_orphans` 的 `sweep_with_deadlines` 理论上应该给它们逐个 arm 内核截止时间，
+  但它们依然存活。可能的原因（尚未验证）：
+  1. `arm()` 写入的 pid 在 `PROCESS_TABLE` 里查不到（例如它是被 reparent 的线程组）；
+  2. 或者 sweep 执行时它们还没出现（在组结束之后才变成孤儿）；
+  3. 或者 `exit_if_expired()` 没被这些任务执行到（它们可能并不走 `new_user_task` 的循环）。
+- **对评测的影响**：为零——基准组在 LTP **之前**运行（Stage 19），不受这两个残留影响。
+
+---
