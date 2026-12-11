@@ -1315,3 +1315,32 @@ Pipe latency: 99993.25 us     （正常 ~146us）
   （例如跑批结束后 `ls /proc` 看剩下什么、以及它们的 CPU 时间是否在增长）。
 
 ---
+
+## Stage 45 — **真正的元凶：一个跑完仍处于 R 状态、且 `kill -9` 杀不掉的用例进程**
+
+- **tag**：`eval-stage-45`
+- **做法**：跑完 LTP 后枚举 `/proc/*/stat`（脚本 `/procs.sh`，两次采样间隔 5 秒）。
+- **现场**：
+  ```
+  pid=62214 name=close_range02 state=R ppid=7      <-- 运行中！
+  pid=63573 name=busybox       state=R ppid=63572  <-- 运行中！
+  pid=62029 name=clock_gettime01 state=Z ppid=7    <-- 僵尸
+  pid=7     name=busybox       state=S ppid=0      <-- init shell
+  ```
+  两次采样状态不变，`close_range02` 一直是 **R**。
+- **决定性实验**：在大约 100ms 的 `lat_pipe` 之后直接
+  `kill -9 62214 63573 63572`，shell 打印 `Killed`（说明信号发出），
+  **但下一次采样 `close_range02` 仍然是 R 状态、仍然存在** ——
+  **`SIGKILL` 都杀不掉它**。
+- **结论**：
+  1. 退化不是"进程太多""队列太长""idle 等待"——而是**有一个进程卡在内核里死循环**；
+  2. 单 CPU 上它一直占着 CPU，其它任务每个调度点都要等一个时间片（15~20ms），
+     于是 `waitpid` 98ms、`lat_pipe` 100ms；
+  3. 它**不被 SIGKILL 终止**，说明卡在**内核态**（信号只在返回用户态时处理），
+     最可能是**自旋锁死锁**（在持锁/等锁期间被抢占或被杀）或某个 syscall 的无限循环。
+  4. 卡住的用例是 `close_range02`，它大量调用 `close_range`；
+     而 `sys_close_range` 里持有 `FD_TABLE.write()` 自旋锁做批量删除 —— **高度可疑**。
+- **下一步**：直接查 `sys_close_range` 与 `FD_TABLE` 的锁使用（是否在持锁期间可被抢占/被杀），
+  并加一个"内核卡死检测"：某任务在同一个 syscall 上停留超过 N 个 tick 就打日志/看门狗。
+
+---
