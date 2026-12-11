@@ -28,7 +28,8 @@ pub fn arm(pid: i32, ms: u64) {
     let now = axhal::time::monotonic_time_nanos();
     TARGET_PID.store(pid, Ordering::Relaxed);
     DEADLINE_NS.store(now + ms * 1_000_000, Ordering::Relaxed);
-    clear_kill_tids();
+    // Deliberately keep already-recorded kill flags: the runner arms targets one
+    // at a time, and wiping them here let an earlier target escape (STAGES.md 61).
 }
 
 /// Returns `(pid, remaining_ms)` for the armed deadline.
@@ -65,20 +66,23 @@ pub fn check() {
             LAST_WARN.store(now, Ordering::Relaxed);
             warn!("case deadline: pid {pid} exceeded its deadline");
         }
-        clear_kill_tids();
-        let mut slot = 0;
         for p in super::processes() {
             if !is_self_or_descendant(&p, pid as u32, 0) {
                 continue;
             }
             for tid in p.proc.threads() {
-                if slot < MAX_KILL_TIDS {
-                    KILL_TIDS[slot].store(tid as u64, Ordering::Relaxed);
-                    slot += 1;
+                let tid = tid as u64;
+                let known = (0..MAX_KILL_TIDS)
+                    .any(|i| KILL_TIDS[i].load(Ordering::Relaxed) == tid);
+                if !known
+                    && let Some(slot) =
+                        (0..MAX_KILL_TIDS).find(|i| KILL_TIDS[*i].load(Ordering::Relaxed) == 0)
+                {
+                    KILL_TIDS[slot].store(tid, Ordering::Relaxed);
                 }
                 let _ = super::send_signal_to_thread(
                     None,
-                    tid,
+                    tid as u32,
                     Some(starry_signal::SignalInfo::new_kernel(starry_signal::Signo::SIGKILL)),
                 );
             }

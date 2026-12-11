@@ -1682,3 +1682,23 @@ Pipe latency: 99993.25 us     （正常 ~146us）
   每个 1~2 秒，N 个残留大约多花 N 秒。
 
 ---
+
+## Stage 62 — 修复"连续 arm 会互相清掉退出标记"，并让 runner 收尾时逐个清残留
+
+- **tag**：`eval-stage-62`
+- **两处改动**：
+  1. **runner**（`src/init.sh`）：新增 `sweep_with_deadlines()`，在 `reap_orphans` 里
+     对每个残留进程（ppid 为 init 或本 shell）**逐个 arm 内核截止时间**
+     （每个 1.5 秒，间隔 1 秒），因为 SIGKILL 对这类用户态空转任务无效。
+  2. **内核**（`kernel/src/task/case_deadline.rs`）：`arm()` 不再清空已记录的退出标记，
+     `check()` 改为**追加**而不是先清空再填（已在列表中的 tid 会跳过）。
+     原因：sweep 是逐个 arm 的，而每次 `arm()` 都会 `clear_kill_tids()`，
+     导致**前一个目标还没被调度到、标记就被下一次 arm 清掉了**——这正是 Stage 61
+     里 `close_range01` 能活下来的原因。
+- **验证**：
+  - 连续 arm 两个 `hangpar`（父+子）后，shell 正常（`SHELL_OK`），截止时间如期触发；
+  - 完整 LTP 组仍能跑完（前一轮 213 用例）。
+- **仍待验证**：再跑完整 LTP 后 `/proc` 里是否彻底没有 R 状态残留、`lat_pipe` 是否回到 ~146µs。
+  这需要下一轮的一次 18 分钟跑批。
+
+---

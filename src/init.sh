@@ -278,10 +278,36 @@ kill_stray_children() {
 
 # Full version used between test points: stops the budget ticker so that the
 # `wait` below cannot block on it, reaps the zombies and restarts the ticker.
+# SIGKILL cannot stop a task spinning in user mode (STAGES.md 45-54); the kernel
+# deadline can. Arm it for every remaining stray, one at a time, and give the
+# kernel a second to act before moving on.
+sweep_with_deadlines() {
+    [ -f /dev/null ] || return 0
+    me=$$
+    for entry in /proc/*; do
+        pid=${entry##*/}
+        case "$pid" in ''|*[!0-9]*) continue ;; esac
+        case "$pid" in 2|"$me"|"$global_ticker_pid"|"$ticker_pid"|"$bounded_pid"|"$watchdog_pid") continue ;; esac
+        line=""
+        { IFS= read -r line < "/proc/$pid/stat"; } 2>/dev/null
+        [ -n "$line" ] || continue
+        rest=${line#*) }
+        set -- $rest
+        case "$2" in
+            2|"$me")
+                echo "$pid 1500" > /proc/starry_case 2>/dev/null
+                "$BB" sleep 1
+                ;;
+        esac
+    done
+    echo "0 0" > /proc/starry_case 2>/dev/null
+}
+
 reap_orphans() {
     find_busybox || return 0
     [ -n "$global_ticker_pid" ] && kill -9 "$global_ticker_pid" 2>/dev/null
     kill_stray_children
+    [ -f /STARRY_NODSWEEP ] || sweep_with_deadlines
     wait 2>/dev/null
     if [ -f /STARRY_FORKPROBE ]; then
         echo "FORKPROBE-after-reap: $(cd /musl && ./lmbench_all lat_proc -P 1 fork 2>&1 | tail -1)"
