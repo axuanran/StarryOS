@@ -416,6 +416,14 @@ impl fmt::Debug for AddrSpace {
 
 impl Drop for AddrSpace {
     fn drop(&mut self) {
+        // Process teardown frees every mapped page; if that ever becomes slow it
+        // shows up as a slow `waitpid` in the parent (see STAGES.md).
+        let t0 = axhal::time::monotonic_time_nanos();
+        let areas = self.areas.iter().count();
         self.clear();
+        let dt = axhal::time::monotonic_time_nanos().saturating_sub(t0);
+        if dt > 5_000_000 {
+            warn!("aspace drop: {} areas, {}us", areas, dt / 1000);
+        }
     }
 }
