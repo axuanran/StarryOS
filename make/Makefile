@@ -144,7 +144,12 @@ RANLIB := $(CROSS_COMPILE)ranlib
 LD := rust-lld -flavor gnu
 
 OBJDUMP ?= rust-objdump -d --print-imm-hex --x86-asm-syntax=intel
-OBJCOPY ?= rust-objcopy --binary-architecture=$(ARCH)
+# Prefer the copy shipped with the Rust toolchain itself: it lives in the sysroot's
+# llvm-tools bin directory, so the build does not depend on cargo-binutils being
+# installed, nor on PATH containing it (the grading image has neither).
+RUST_SYSROOT := $(shell rustc --print sysroot)
+RUST_HOST := $(shell rustc -vV | sed -n 's/^host: //p')
+OBJCOPY ?= $(RUST_SYSROOT)/lib/rustlib/$(RUST_HOST)/bin/rust-objcopy --binary-architecture=$(ARCH)
 GDB ?= gdb
 
 # Paths
