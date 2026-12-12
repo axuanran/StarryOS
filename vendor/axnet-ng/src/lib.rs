@@ -1,3 +1,5 @@
+#![feature(maybe_uninit_slice)]
+#![allow(stable_features)]
 //! [ArceOS](https://github.com/rcore-os/arceos) network module.
 //!
 //! It provides unified networking primitives for TCP/UDP communication

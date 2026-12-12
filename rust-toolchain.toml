@@ -1,16 +1,17 @@
 [toolchain]
-# The grading image (zhouzhouyi/os-contest:20260510) ships stable, 2024-02-03,
-# 2024-05-01, 2024-08-01 and 2025-01-18 only, and our dependencies reject that
-# toolchain (rustc 1.86 is too old), so a download is unavoidable. Keep the request
-# as small as possible: the grader's network is heavily rate limited and every extra
-# component or target adds minutes to the compile phase.
+# Pin to the nightly that the grading image (zhouzhouyi/os-contest:20260510)
+# already ships, so the grader never has to download a toolchain: a fresh
+# nightly-2026-02-25 tree is 845 MB and the grading network is rate limited
+# (the reference team measured 12 minutes for a comparable component set).
 #
-# - llvm-tools: make/Makefile pins OBJCOPY to the rust-objcopy in this component.
-# - rust-src is only needed with -Zbuild-std, which this build does not use.
-# - rustfmt/clippy are never invoked by the build.
-# - only the riscv64 target is built (kernel-rv); add loongarch64-unknown-none-softfloat
-#   back when kernel-la is produced.
+# nightly-2025-05-20 is rustc 1.89.0-nightly and comes with everything this build
+# needs preinstalled: llvm-tools (rust-objcopy), rust-std for
+# riscv64gc-unknown-none-elf, and the loongarch64 targets for a future kernel-la.
+#
+# Our dependencies require rustc >= 1.88 (addr2line/gimli/axcpu) and the kernel
+# enables nightly features, so this is the newest usable preinstalled toolchain --
+# stable 1.95 in the same image is rejected by cargo's nightly-only `-C <dir>` flag.
 profile = "minimal"
-channel = "nightly-2026-02-25"
+channel = "nightly-2025-05-20"
 components = ["llvm-tools"]
 targets = ["riscv64gc-unknown-none-elf"]

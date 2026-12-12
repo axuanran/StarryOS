@@ -56,7 +56,9 @@ pub fn vm_load_until_nul<T: Pod>(ptr: *const T) -> VmResult<Vec<T>> {
         vm.read(start, buf.as_bytes_mut())?;
 
         // SAFETY: `Pod`
-        let buf = unsafe { buf.assume_init_ref() };
+        // slice::assume_init_ref is only stable since Rust 1.90; a raw cast does the
+        // same job on the nightly (1.89) preinstalled in the grading image.
+        let buf: &[T] = unsafe { core::slice::from_raw_parts(buf.as_ptr() as *const T, len) };
         let pos = buf.iter().position(is_zero);
 
         unsafe { result.set_len(result.len() + pos.unwrap_or(len)) };
