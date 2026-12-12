@@ -2281,3 +2281,35 @@ Pipe latency 慢 1300 倍、fork+exit 慢 56 倍、纯 syscall 只慢 2 倍
 | musl LTP 组 | 常卡死/213 用例 | **400 用例 / 717 TPASS，正常收尾** | — |
 
 ---
+
+## Stage 87 — 修复评测机构建卡死：不再需要 `cargo install`、不联外网
+
+- **tag**：`eval-stage-87`
+- **现象（现场）**：提交到评测机后，只输出
+  ```
+  make[1]: Entering directory '/coursegrader/submit/make'
+  ```
+  然后 30 分钟以上毫无动静。
+- **根因**：`make/deps.mk` 在 make **解析阶段**用 `cargo install <crate>` 安装三个工具
+  （`cargo-axplat`、`axconfig-gen`、`cargo-binutils`），而输出被 `$(shell ...)` 吞掉。
+  评测机没有外网 → `cargo install` 卡在 registry 超时 → **只显示那一行，长时间不动**。
+- **修复（commit `12cffb8a`）——让构建只依赖 Rust 本身**：
+  1. 把平台配置 `platconfig-riscv64-qemu-virt.toml` 放进仓库，并让根 Makefile 导出
+     `PLAT_CONFIG` 指向它 → **不再需要 `cargo axplat`**；
+  2. `OBJCOPY` 固定为 Rust 工具链自带的
+     `$(rustc --print sysroot)/lib/rustlib/<host>/bin/rust-objcopy`
+     → **不再需要 `cargo-binutils`，也不依赖 PATH**；
+  3. `axconfig-gen` 改为从 `vendor-deps/axconfig-gen` **离线编译安装**；
+  4. 把这三个工具自身的依赖树（65 个 crate）也 vendor 进 `vendor-deps/`，
+     并给工具 crate 加独立的 `[workspace]` 表以便单独构建；
+  5. 同步修正被修改过的工具 `Cargo.toml` 的 checksum。
+- **验证方式（完全模拟评测机）**：复制仓库（去掉 `.git`/`target`/`.cargo`）→
+  **把 `cargo-axplat`、`axconfig-gen`、`rust-objcopy`、`cargo-objcopy` 全部隐藏** →
+  空 `CARGO_HOME` → 无网络 → `make all`：
+  ```
+  Finished `release` profile [optimized] target(s) in 20.01s
+  kernel-rv is ready
+  ```
+  **成功产出 `kernel-rv`。**
+
+---
