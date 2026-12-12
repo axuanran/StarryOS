@@ -11,6 +11,11 @@ export VSOCK := n
 export MEM := 1G
 export ICOUNT := n
 
+# Every dependency is vendored (vendor-deps/) and referenced by cargo-config.toml,
+# so the build must never touch the network. Without this cargo can block for
+# minutes on registry timeouts when the grading machine has no internet access.
+export CARGO_NET_OFFLINE := true
+
 # Generated Options
 # The competition QEMU command line attaches virtio devices on the MMIO bus, so
 # that is the default here. Use `make BUS=pci` for the PCI transport.
